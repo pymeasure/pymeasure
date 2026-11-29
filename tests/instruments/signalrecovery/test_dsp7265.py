@@ -52,3 +52,8 @@ def test_invalid_frequency(frequency):
             [(b"OF. %g" % frequency, None)],
     ) as instr:
         instr.frequency = frequency
+
+
+def test_reset():
+    with expected_protocol(DSP7265, [("ADF 1", None)]) as instrument:
+        instrument.reset()
