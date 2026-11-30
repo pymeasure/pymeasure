@@ -24,11 +24,17 @@
 
 """Opt-in hardware test: resets settings on the explicitly selected DSP7265."""
 
+import pytest
+
 from pymeasure.instruments.signalrecovery import DSP7265
 
 
-def test_reset_preserves_communications(connected_device_address):
+def test_reset_restores_phase_and_preserves_communications(connected_device_address):
     instrument = DSP7265(connected_device_address)
     assert instrument.id == 7265
+    instrument.reference_phase = 45
+    assert instrument.reference_phase == pytest.approx(45, abs=0.01)
     instrument.reset()
+    # The ADF 1 defaults in the manual's Appendix E specify phase = 0 degrees.
+    assert instrument.reference_phase == pytest.approx(0, abs=0.01)
     assert instrument.id == 7265
