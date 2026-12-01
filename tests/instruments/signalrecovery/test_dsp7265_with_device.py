@@ -32,6 +32,8 @@ from pymeasure.instruments.signalrecovery import DSP7265
 def test_reset_restores_phase_and_preserves_communications(connected_device_address):
     instrument = DSP7265(connected_device_address)
     assert instrument.id == 7265
+    # REFP. is the phase command in single-reference mode only.
+    instrument.write("REFMODE 0")
     instrument.reference_phase = 45
     assert instrument.reference_phase == pytest.approx(45, abs=0.01)
     instrument.reset()
