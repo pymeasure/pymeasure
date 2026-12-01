@@ -72,7 +72,7 @@ class ParkerGV6(SCPIUnknownMixin, Instrument):
         """
         self.write("RESET")
         sleep(5)
-        self.setDefault()
+        self.set_defaults()
         self.enable()
 
     def enable(self):
