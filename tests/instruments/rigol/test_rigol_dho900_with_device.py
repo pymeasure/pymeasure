@@ -21,7 +21,10 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 # THE SOFTWARE.
 #
-"""Live hardware tests for Rigol DHO900 series oscilloscopes (e.g. DHO924S).
+"""Live hardware tests for Rigol DHO900S series oscilloscopes (DHO914S / DHO924S).
+
+The ``scope`` fixture instantiates :class:`RigolDHO924S` and exercises the
+built-in AFG channel, so an S-series model (DHO914S or DHO924S) is required.
 
 Run against a connected instrument::
 
@@ -53,16 +56,19 @@ import os
 import time
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 from pymeasure.generator import Generator
 from pymeasure.instruments.rigol import RigolDHO924S
 
+_GENERATING_PROTOCOL = os.environ.get("PYMEASURE_GENERATE_PROTOCOL") == "1"
+
 
 @pytest.fixture(scope="module")
 def scope(connected_device_address):
     """Connect to a real Rigol DHO924S; skip if --device-address is not given."""
-    if os.environ.get("PYMEASURE_GENERATE_PROTOCOL") == "1":
+    if _GENERATING_PROTOCOL:
         gen = Generator()
         instr = gen.instantiate(
             RigolDHO924S,
@@ -70,7 +76,7 @@ def scope(connected_device_address):
             "rigol",
             adapter_kwargs={"timeout": 5000, "read_termination": "\n"},
         )
-        instr._inst.reset()
+        gen.test_method("reset")
         yield instr
         output = Path(__file__).with_name("test_rigol_dho900_generated.py")
         gen.write_file(str(output))
@@ -96,6 +102,12 @@ def scope(connected_device_address):
 
         def checked_write(command, **kwargs):
             nonlocal last_query
+            if not checking and last_query is not None:
+                # A previous binary query (read via read_bytes) finished; check its errors
+                # before issuing the next command.
+                pending = last_query
+                last_query = None
+                _assert_no_errors(pending)
             orig_write(command, **kwargs)
             if checking:
                 return
@@ -103,7 +115,6 @@ def scope(connected_device_address):
             if header.endswith("?"):
                 last_query = command
             else:
-                last_query = None
                 _assert_no_errors(command)
 
         def checked_read(**kwargs):
@@ -155,7 +166,6 @@ def test_channel_bandwidth_limit(scope, ch_n):
     ch.bandwidth_limit = "OFF"
     assert ch.bandwidth_limit == "OFF"
     ch.bandwidth_limit = original
-    ch.bandwidth_limit = "20M"
 
 
 @pytest.mark.parametrize("ch_n", [1, 2, 3, 4])
@@ -183,12 +193,23 @@ def test_channel_position(scope):
 
 def test_acquisition_memory_depth(scope):
     original = scope.acquisition_memory_depth
+    assert isinstance(original, int)
+
     scope.acquisition_memory_depth = 100_000
-    assert scope.acquisition_memory_depth == 100000.0
-    scope.acquisition_memory_depth = 1000
-    assert scope.acquisition_memory_depth == 1000.0
+    depth_100k = scope.acquisition_memory_depth
+    assert isinstance(depth_100k, int)
+    assert depth_100k == 100_000
+
+    scope.acquisition_memory_depth = 1_000
+    depth_1k = scope.acquisition_memory_depth
+    assert isinstance(depth_1k, int)
+    assert depth_1k == 1_000
+
     scope.acquisition_memory_depth = "AUTO"
-    assert scope.acquisition_memory_depth != 1000.0
+    depth_auto = scope.acquisition_memory_depth
+    assert isinstance(depth_auto, int)
+    assert depth_auto != 1_000
+
     scope.acquisition_memory_depth = original
 
 
@@ -241,10 +262,15 @@ def test_measurement_extensions(scope):
 # ================================================================== #
 
 
+@pytest.mark.skipif(
+    _GENERATING_PROTOCOL,
+    reason="Binary screen capture is covered by dedicated protocol tests in test_rigol_dho900.py",
+)
 def test_capture_screen(scope, tmp_path):
     fn = tmp_path / "dho900_screen.png"
     try:
         scope.capture_screen(str(fn))
+        assert scope.check_errors() == []
         assert fn.exists()
         data = fn.read_bytes()
         assert data.startswith(b"\x89PNG\r\n\x1a\n")
@@ -348,17 +374,24 @@ def _measure_valid(scope, item, channel, retries=5, delay=0.2):
 def cal_signal_scope(scope):
     """Ensure CH1 sees the front-panel 1 kHz / 3 Vpp calibration square wave.
 
-    Skips dependent tests automatically if no calibration signal is detected.
+    Skips dependent tests automatically if no calibration signal is detected
+    or when recording protocol tests (waveform/NaN replay is covered by
+    dedicated unit tests).
     """
+    if _GENERATING_PROTOCOL:
+        pytest.skip("Calibration signal tests are excluded from protocol generation")
+
     original_probe = scope.ch_1.probe
     scope.ch_1.probe = 10
     scope.ch_1.display_enabled = True
     scope.run()
     try:
         scope.autoset()
-    except AssertionError:
+    except AssertionError as err:
         scope.ch_1.probe = original_probe
-        pytest.skip("AUTOSET failed; CH1 probe not connected to calibration output")
+        if "-200" in str(err):
+            pytest.skip("AUTOSET failed (-200); CH1 probe not connected to calibration output")
+        raise
     time.sleep(2.0)
 
     vpp = _measure_valid(scope, "VPP", channel=1)
@@ -409,55 +442,59 @@ def test_calibration_signal_waveform(cal_signal_scope):
 def afg_loopback_scope(scope):
     """Verify the built-in AFG output is connected to CH2 via a 10x probe.
 
-    Skips dependent tests automatically if no 1 kHz AFG signal is detected on CH2.
+    Skips dependent tests automatically if no 1 kHz AFG signal is detected on CH2
+    or when recording protocol tests.
     """
+    if _GENERATING_PROTOCOL:
+        pytest.skip("AFG loopback tests are excluded from protocol generation")
+
     orig_probe = scope.ch_2.probe
     orig_disp = scope.ch_2.display_enabled
     orig_trig_src = scope.trigger_source
 
-    scope.ch_2.probe = 10
-    scope.ch_2.coupling = "DC"
-    scope.ch_2.display_enabled = True
-    scope.ch_2.scale = 1.0
-    scope.ch_2.offset = 0.0
-    scope.timebase_scale = 2e-4
-    scope.trigger_source = "CHAN2"
-    scope.trigger_level = 0.0
-    scope.run()
+    try:
+        scope.ch_2.probe = 10
+        scope.ch_2.coupling = "DC"
+        scope.ch_2.display_enabled = True
+        scope.ch_2.scale = 1.0
+        scope.ch_2.offset = 0.0
+        scope.timebase_scale = 2e-4
+        scope.trigger_source = "CHAN2"
+        scope.trigger_level = 0.0
+        scope.run()
 
-    scope.afg.modulation_enabled = False
-    scope.afg.function = "SIN"
-    scope.afg.frequency = 1000.0
-    scope.afg.amplitude = 2.0
-    scope.afg.offset = 0.0
-    scope.afg.phase = 0.0
-    scope.afg.output_enabled = True
-    time.sleep(0.8)
+        scope.afg.modulation_enabled = False
+        scope.afg.function = "SIN"
+        scope.afg.frequency = 1000.0
+        scope.afg.amplitude = 2.0
+        scope.afg.offset = 0.0
+        scope.afg.phase = 0.0
+        scope.afg.output_enabled = True
+        time.sleep(0.8)
 
-    vpp = _measure_valid(scope, "VPP", channel=2)
-    freq = _measure_valid(scope, "FREQ", channel=2)
-    if (
-        math.isnan(vpp)
-        or math.isnan(freq)
-        or not (0.5 < vpp < 6.0)
-        or not (800.0 < freq < 1200.0)
-    ):
-        scope.afg.output_enabled = False
-        scope.ch_2.probe = orig_probe
-        scope.ch_2.display_enabled = orig_disp
-        scope.trigger_source = orig_trig_src
-        pytest.skip(
-            "AFG output not connected to CH2 via 10x probe "
-            f"(measured VPP={vpp}, FREQ={freq})"
-        )
+        vpp = _measure_valid(scope, "VPP", channel=2)
+        freq = _measure_valid(scope, "FREQ", channel=2)
+        if (
+            math.isnan(vpp)
+            or math.isnan(freq)
+            or not (0.5 < vpp < 6.0)
+            or not (800.0 < freq < 1200.0)
+        ):
+            pytest.skip(
+                "AFG output not connected to CH2 via 10x probe "
+                f"(measured VPP={vpp}, FREQ={freq})"
+            )
 
-    yield scope
-
-    scope.afg.modulation_enabled = False
-    scope.afg.output_enabled = False
-    scope.ch_2.probe = orig_probe
-    scope.ch_2.display_enabled = orig_disp
-    scope.trigger_source = orig_trig_src
+        yield scope
+    finally:
+        # Always disable AFG output first before restoring remaining state.
+        try:
+            scope.afg.output_enabled = False
+        finally:
+            scope.afg.modulation_enabled = False
+            scope.ch_2.probe = orig_probe
+            scope.ch_2.display_enabled = orig_disp
+            scope.trigger_source = orig_trig_src
 
 
 def test_afg_loopback_output_and_basic_params(afg_loopback_scope):
@@ -548,6 +585,24 @@ def test_afg_loopback_waveforms(afg_loopback_scope):
     assert vpp_noise > 0.5
 
 
+def _measure_period_spread(scope, channel):
+    """Capture a NORM waveform and return peak-to-peak spread of rising zero-crossing periods."""
+    scope.stop()
+    try:
+        t, v = scope.get_waveform(channel=channel, mode="NORM", fmt="BYTE")
+    finally:
+        scope.run()
+    mid = 0.5 * (float(v.max()) + float(v.min()))
+    crossings = np.where((v[:-1] < mid) & (v[1:] >= mid))[0]
+    assert len(crossings) >= 4
+    dt = float(t[1] - t[0])
+    # Linearly interpolate sub-sample crossing times.
+    frac = (mid - v[crossings]) / np.maximum(v[crossings + 1] - v[crossings], 1e-12)
+    times = (crossings + frac) * dt
+    periods = np.diff(times)
+    return float(periods.max() - periods.min())
+
+
 def test_afg_loopback_modulation(afg_loopback_scope):
     scope = afg_loopback_scope
     scope.afg.function = "SIN"
@@ -555,32 +610,50 @@ def test_afg_loopback_modulation(afg_loopback_scope):
     scope.afg.amplitude = 2.0
     scope.afg.offset = 0.0
     scope.afg.output_enabled = True
+
+    # Baseline unmodulated measurements
+    scope.afg.modulation_enabled = False
     scope.timebase_scale = 2e-3
+    time.sleep(0.6)
+    vpp_base = _measure_valid(scope, "VPP", channel=2)
+    vrms_base = _measure_valid(scope, "VRMS", channel=2)
+    assert vpp_base > 0.5
+
+    scope.timebase_scale = 2e-4
+    time.sleep(0.6)
+    period_spread_base = _measure_period_spread(scope, channel=2)
 
     scope.afg.modulation_enabled = True
 
-    # AM
+    # AM: envelope modulation increases VPP/VRMS crest factor vs unmodulated sine
+    scope.timebase_scale = 2e-3
     scope.afg.modulation_type = "AM"
     scope.afg.am_depth = 80.0
     scope.afg.am_frequency = 200.0
     scope.afg.am_function = "SIN"
     time.sleep(0.6)
-    assert _measure_valid(scope, "VPP", channel=2) > 0.5
+    vpp_am = _measure_valid(scope, "VPP", channel=2)
+    vrms_am = _measure_valid(scope, "VRMS", channel=2)
+    assert vpp_am > 0.5
+    assert (vpp_am / vrms_am) > (vpp_base / vrms_base) * 1.15
 
-    # FM
+    # FM: frequency deviation widens instantaneous period spread vs unmodulated sine
+    scope.timebase_scale = 2e-4
     scope.afg.modulation_type = "FM"
     scope.afg.fm_deviation = 2000.0
-    scope.afg.fm_frequency = 200.0
+    scope.afg.fm_frequency = 500.0
     scope.afg.fm_function = "SIN"
     time.sleep(0.6)
     assert _measure_valid(scope, "VPP", channel=2) > 0.5
+    assert _measure_period_spread(scope, channel=2) > period_spread_base * 2.0
 
-    # PM
+    # PM: phase modulation widens instantaneous period spread vs unmodulated sine
     scope.afg.modulation_type = "PM"
-    scope.afg.pm_deviation = 90.0
-    scope.afg.pm_frequency = 200.0
+    scope.afg.pm_deviation = 180.0
+    scope.afg.pm_frequency = 500.0
     scope.afg.pm_function = "SIN"
     time.sleep(0.6)
     assert _measure_valid(scope, "VPP", channel=2) > 0.5
+    assert _measure_period_spread(scope, channel=2) > period_spread_base * 2.0
 
     scope.afg.modulation_enabled = False
