@@ -494,10 +494,12 @@ class RigolDHO900(DHOBase):
         old_fmt = self.ask(":WAV:FORM?").strip()
         if old_fmt != "BYTE":
             self.write(":WAV:FORM BYTE")
-        self.write(":DISP:DATA? PNG")
-        img_byte = self._read_byte_data()
-        if old_fmt != "BYTE":
-            self.write(f":WAV:FORM {old_fmt}")
+        try:
+            self.write(":DISP:DATA? PNG")
+            img_byte = self._read_byte_data()
+        finally:
+            if old_fmt != "BYTE":
+                self.write(f":WAV:FORM {old_fmt}")
         if img_byte:
             with open(fn, "wb") as f:
                 f.write(img_byte)

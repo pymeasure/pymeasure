@@ -22,7 +22,7 @@
 # THE SOFTWARE.
 #
 import itertools
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, call, patch
 
 import pytest
 
@@ -450,7 +450,13 @@ def test_wait_for_tcpip_reboot(mock_sleep):
         patch.object(inst, "_tcp_ping", side_effect=[True, False, False, True]) as mock_ping,
     ):
         inst._wait_for_tcpip_reboot("TCPIP::192.168.1.100::5555::SOCKET", timeout=10, interval=1)
-        assert mock_ping.call_count >= 2
+        assert mock_ping.call_count == 4
+        assert mock_ping.call_args_list == [
+            call("192.168.1.100", 5555, timeout=1),
+            call("192.168.1.100", 5555, timeout=1),
+            call("192.168.1.100", 5555, timeout=2),
+            call("192.168.1.100", 5555, timeout=2),
+        ]
 
 
 @patch("pymeasure.instruments.rigol.rigol_dho900.time.sleep")
