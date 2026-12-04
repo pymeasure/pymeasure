@@ -25,7 +25,7 @@
 import logging
 from collections.abc import Sequence
 from copy import copy
-from typing import Protocol, runtime_checkable
+from typing import Protocol, final, runtime_checkable
 
 import numpy as np
 from pyvisa.util import BINARY_DATATYPES, to_binary_block, to_hp_block, to_ieee_block
@@ -36,8 +36,9 @@ class ConnectionProtocol(Protocol):
     """Protocol defining the minimal interface for an Adapter's connection object.
 
     All connection objects used by :class:`Adapter` subclasses must at least
-    implement a :meth:`close` method. Specific adapter subclasses may require
-    additional methods from their connection objects.
+    implement a :meth:`close` method. Adapter-specific connection members are not part of this
+    protocol: they are accessed through :func:`~pymeasure.adapters.visa.visa_resource` or an
+    explicit cast in the adapter that requires them.
     """
 
     def close(self) -> None:
@@ -91,6 +92,7 @@ class Adapter:
         self.log.debug("WRITE:%s", command)
         self._write(command, **kwargs)
 
+    @final
     def write_bytes(self, content: bytes, **kwargs) -> None:
         """Write the bytes `content` to the instrument.
 
@@ -102,6 +104,7 @@ class Adapter:
         self.log.debug("WRITE:%s", content)
         self._write_bytes(content, **kwargs)
 
+    @final
     def read(self, **kwargs) -> str:
         """Read up to (excluding) `read_termination` or the whole read buffer.
 
@@ -114,6 +117,7 @@ class Adapter:
         self.log.debug("READ:%s", read)
         return read
 
+    @final
     def read_bytes(self, count: int = -1, break_on_termchar: bool = False, **kwargs) -> bytes:
         """Read a certain number of bytes from the instrument.
 
@@ -150,12 +154,24 @@ class Adapter:
         """Flush and discard the input buffer. Implement in subclass."""
         raise NotImplementedError("Adapter class has not implemented input flush.")
 
+    @property
+    def timeout(self) -> int | None:
+        """Control the connection timeout in integer milliseconds.
+
+        ``None`` means no timeout. Implement in subclass.
+        """
+        raise NotImplementedError("Adapter class has not implemented a timeout.")
+
+    @timeout.setter
+    def timeout(self, value: int | None) -> None:
+        raise NotImplementedError("Adapter class has not implemented a timeout.")
+
     # Binary format methods
     def read_binary_values(
         self,
         header_bytes: int = 0,
         termination_bytes: int | None = None,
-        dtype=np.float32,
+        dtype: np.dtype | type = np.float32,
         sep: str = "",
         **kwargs,
     ):
@@ -171,7 +187,7 @@ class Adapter:
         """
         binary = self.read_bytes(-1)
         # header = binary[:header_bytes]
-        data = binary[header_bytes:termination_bytes]
+        data = binary[header_bytes:-abs(termination_bytes) if termination_bytes else None]
         if sep == "":
             return np.frombuffer(data, dtype=dtype, **kwargs)
         else:
@@ -238,6 +254,17 @@ class FakeAdapter(Adapter):
     """
 
     _buffer: str = ""
+
+    _timeout: int | None = None
+
+    @property
+    def timeout(self) -> int | None:
+        """Control the stored timeout in milliseconds, which has no effect on communication."""
+        return self._timeout
+
+    @timeout.setter
+    def timeout(self, value: int | None) -> None:
+        self._timeout = value
 
     def _read(self, **kwargs) -> str:
         """Return the last commands given after the last read call."""
