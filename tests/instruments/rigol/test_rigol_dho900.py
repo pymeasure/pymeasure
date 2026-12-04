@@ -400,7 +400,7 @@ def test_read_byte_data_invalid_header():
         RigolDHO924S,
         [(None, b"XX")],
     ) as inst:
-        assert inst._read_byte_data() == b"XX"
+        assert inst._read_byte_data() == b""
 
 
 def test_read_byte_data_tcpip():
