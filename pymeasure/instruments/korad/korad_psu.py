@@ -130,9 +130,9 @@ class KoradPSU(Instrument):
         :returns: The reply as a string.
         """
         reply = self.read_bytes(reply_length, **kwargs)
+        if 0 <= reply_length != len(reply):
+            raise ConnectionError(f"Expected {reply_length} bytes, got {reply!r}.")
         if as_byte:
-            if len(reply) != 1:
-                raise ConnectionError(f"Expected one status byte, got {reply!r}.")
             return str(reply[0])
         return reply.decode("ascii", errors="replace")
 
@@ -275,7 +275,7 @@ class KoradPSU(Instrument):
         self.write(f"RCL{memory}")
 
     def shutdown(self) -> None:
-        """Disable the output and close the connection."""
+        """Disable the output."""
         self.output_enabled = False
         super().shutdown()
 

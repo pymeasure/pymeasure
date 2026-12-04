@@ -101,6 +101,22 @@ def test_current():
         assert inst.current == 0.123
 
 
+def test_short_reply_raises():
+    with (
+        expected_protocol(KA3005P, [("VOUT1?", "05.0")], write_delay=0) as inst,
+        pytest.raises(ConnectionError),
+    ):
+        _ = inst.voltage
+
+
+def test_missing_status_byte_raises():
+    with (
+        expected_protocol(KA3005P, [("STATUS?", b"")], write_delay=0) as inst,
+        pytest.raises(ConnectionError),
+    ):
+        _ = inst.status
+
+
 def test_status():
     with expected_protocol(KA3005P, [("STATUS?", b"\x51")], write_delay=0) as inst:
         status = inst.status
