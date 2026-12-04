@@ -572,10 +572,12 @@ class TestHP856Xx:
         with expected_protocol(
                 HP856Xx,
                 [
-                    ("PWRBW TRA,99.2?", "1.0e3")
+                    ("PWRBW TRA,99.20?", "1.0e3"),
+                    ("PWRBW TRA,99.95?", "2.0e3"),
                 ]
         ) as instr:
             assert instr.get_power_bandwidth(Trace.A, 99.2) == 1e3
+            assert instr.get_power_bandwidth(Trace.A, 99.95) == 2e3
 
     def test_resolution_bandwidth(self):
         with expected_protocol(

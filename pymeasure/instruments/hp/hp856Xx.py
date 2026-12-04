@@ -2064,7 +2064,7 @@ class HP856Xx(Instrument):
         if not 0 <= percent <= 100:
             raise ValueError(f"Only accepts values in the range 0 to 100 but was '{percent}'")
 
-        return float(self.ask(f"PWRBW {trace},{percent:.1f}?"))
+        return float(self.ask(f"PWRBW {trace},{percent:.2f}?"))
 
     resolution_bandwidth = Instrument.control(
         "RB?", "RB %s",
