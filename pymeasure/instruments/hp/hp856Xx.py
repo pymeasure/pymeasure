@@ -26,6 +26,7 @@ import logging
 from datetime import datetime
 from enum import Enum, IntFlag
 from math import log10
+from typing import Literal
 
 from pymeasure.instruments import Instrument
 from pymeasure.instruments._strenum import StrEnum
@@ -130,10 +131,10 @@ class ExternalMixerPreselection(StrEnum):
     """Represent the type of external mixer in use."""
 
     #: Preselected external mixer, e.g. the HP 11974 series
-    Preselected = "PRE"
+    PRESELECTED = "PRE"
 
     #: Unpreselected external mixer, e.g. the HP 11970 series
-    Unpreselected = "UNPR"
+    UNPRESELECTED = "UNPR"
 
 
 class SourceLevelingControlMode(StrEnum):
@@ -607,11 +608,10 @@ class ErrorCode:
         return hash(self.code)
 
 
-def _validate_trace(trace):
+def _validate_trace(trace: Trace | Literal["TRA", "TRB"]) -> None:
     """Validate that the given trace is a valid representation of trace A or B.
 
     :param trace: Either a member of :class:`Trace` or 'TRA' / 'TRB'
-    :type trace: str
     :raises TypeError: Type isn't 'string'
     :raises ValueError: Value is neither 'TRA' nor 'TRB'
     """
@@ -2423,14 +2423,13 @@ class HP856Xx(Instrument):
         validator=strict_discrete_set,
     )
 
-    def request_service(self, status):
+    def request_service(self, status: StatusRegister) -> None:
         """Triggers a service request. This command allows you to force a
         service request and test a program designed to handle service requests.
         However, the service request can be triggered only if it is first
         masked using the :attr:`request_service_conditions` command.
 
         :param status: Bits to emulate a service request
-        :type status: :class:`StatusRegister`
         """
         if status not in range(256):
             raise ValueError("Bit mask needs to be between 0 ... 255")

@@ -1,6 +1,6 @@
-###########################################
+##########################################
 HP 8560A / 8561B / 8565E Spectrum Analyzer
-###########################################
+##########################################
 
 Every unit is used in the base unit, so for time it is s (Seconds), frequency in Hz (Hertz) etc...
 
@@ -173,9 +173,9 @@ Thru Calibration
 .. automethod:: pymeasure.instruments.hp.hp856Xx.HP856Xx.store_thru
 .. automethod:: pymeasure.instruments.hp.hp856Xx.HP856Xx.recall_thru
 
---------------------------------------------------
+-----------------------------------------------
 High-Band (External Mixer) Attributes & Methods
---------------------------------------------------
+-----------------------------------------------
 
 Shared by the microwave models of the family (e.g. HP 8561B and HP 8565E).
 
