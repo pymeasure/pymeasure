@@ -513,12 +513,10 @@ class RigolDHO900(DHOBase):
         :return: Raw payload bytes extracted from the block.
         """
         header = self.read_bytes(2)
-        try:
-            assert header[0:1] == b"#"
-        except AssertionError:
+        if header[0:1] != b"#":
             log.error("Incorrect return format: %s.", header)
             self.adapter.flush_read_buffer()
-            return header
+            return b""
 
         digits_count = int(header[1:2])
         data_count = int(self.read_bytes(digits_count))
