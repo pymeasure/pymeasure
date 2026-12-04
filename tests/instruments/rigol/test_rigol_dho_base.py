@@ -460,11 +460,12 @@ class TestMeasurements:
         ) as inst:
             assert inst.measure("FREQ", 3) == pytest.approx(1e6)
 
-    def test_measure_unavailable_returns_nan(self):
+    @pytest.mark.parametrize("reply", ["****", "9.9E+37"])
+    def test_measure_unavailable_returns_nan(self, reply):
         with expected_protocol(
             DHOBase,
             [
-                (":MEAS:ITEM? VMAX,CHAN1", "****"),
+                (":MEAS:ITEM? VMAX,CHAN1", reply),
             ],
         ) as inst:
             assert math.isnan(inst.measure("VMAX"))
@@ -580,6 +581,63 @@ class TestWaveform:
             t, v = inst.get_waveform(channel=1, mode="NORM", fmt="BYTE")
             assert len(t) == 4
             assert len(v) == 4
+
+    @pytest.mark.parametrize(
+        "fmt, expected_chunk_size, sample_unit",
+        [
+            ("BYTE", 250_000, b"\x80"),
+            ("WORD", 125_000, b"\x80\x00"),
+        ],
+    )
+    def test_get_waveform_raw_chunk_size(self, fmt, expected_chunk_size, sample_unit):
+        n_total = 300_000
+        comm = [
+            (":TRIG:STAT?", "STOP"),
+            (":WAV:SOUR CHAN1", None),
+            (":WAV:MODE RAW", None),
+            (f":WAV:FORM {fmt}", None),
+            (":WAV:SOUR CHAN1", None),
+            (":WAV:PRE?", PREAMBLE),
+            (":ACQ:MDEP?", str(n_total)),
+        ]
+        for start in range(1, n_total + 1, expected_chunk_size):
+            stop = min(start + expected_chunk_size - 1, n_total)
+            n_pts = stop - start + 1
+            payload = sample_unit * n_pts
+            size_str = str(len(payload)).encode()
+            ieee_block = b"#" + str(len(size_str)).encode() + size_str + payload + b"\n"
+            comm.extend(
+                [
+                    (f":WAV:STAR {start}", None),
+                    (f":WAV:STOP {stop}", None),
+                    (":WAV:DATA?", ieee_block),
+                ]
+            )
+
+        with expected_protocol(DHOBase, comm) as inst:
+            t, v = inst.get_waveform(channel=1, mode="RAW", fmt=fmt)
+            assert len(t) == n_total
+            assert len(v) == n_total
+
+    def test_get_waveform_max_stops_when_short_chunk(self):
+        payload = b"\x80" * 100
+        ieee_block = b"#3100" + payload + b"\n"
+        comm = [
+            (":TRIG:STAT?", "STOP"),
+            (":WAV:SOUR CHAN1", None),
+            (":WAV:MODE MAX", None),
+            (":WAV:FORM BYTE", None),
+            (":WAV:SOUR CHAN1", None),
+            (":WAV:PRE?", PREAMBLE),
+            (":ACQ:MDEP?", "500000"),
+            (":WAV:STAR 1", None),
+            (":WAV:STOP 250000", None),
+            (":WAV:DATA?", ieee_block),
+        ]
+        with expected_protocol(DHOBase, comm) as inst:
+            t, v = inst.get_waveform(channel=1, mode="MAX", fmt="BYTE")
+            assert len(t) == 100
+            assert len(v) == 100
 
     def test_get_waveform_ascii(self):
         csv = "0.1,0.2,0.3,0.4"

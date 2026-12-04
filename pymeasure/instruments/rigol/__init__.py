@@ -24,5 +24,6 @@
 
 from .rigol_dg800 import DG800
 from .rigol_dg5000pro import DG5000Pro
+from .rigol_dho900 import RigolDHO914, RigolDHO914S, RigolDHO924, RigolDHO924S
 from .rigol_dho_base import DHOBase
 from .rigol_ds1000z import RigolDS1000Z
