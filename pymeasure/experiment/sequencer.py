@@ -116,6 +116,8 @@ def _eval_safe_call(node: ast.Call, namespace: dict[str, Any]) -> Any:
             raise SequenceEvaluationError(
                 "Keyword argument unpacking is not supported in sequence expressions"
             )
+        if kw.arg in kwargs:
+            raise SyntaxError(f"keyword argument repeated: {kw.arg}")
         kwargs[kw.arg] = _eval_safe_ast_node(kw.value, namespace)
     return func(*args, **kwargs)
 

@@ -141,11 +141,24 @@ def test_sequencer_errors(seq_file_text_err):
         "pi()",
         "arange(*[1, 3])",
         "linspace(**{'start': 0, 'stop': 1})",
+        "sorted([3, 1, 2], reverse=False, reverse=True)",
+        "b'abc'",
+        "~1",
+        "unknown_var",
+        "unknown_fn()",
     ],
 )
 def test_eval_string_rejects_unsafe_expressions(expression):
     with pytest.raises(SequenceEvaluationError):
         SequenceHandler.eval_string(expression, log_enabled=False)
+
+
+def test_eval_string_rejects_duplicate_keyword_arguments():
+    with pytest.raises(SequenceEvaluationError, match="SyntaxError"):
+        SequenceHandler.eval_string(
+            "sorted([3, 1, 2], reverse=False, reverse=True)",
+            log_enabled=False,
+        )
 
 
 def test_load_and_parameters_sequence_rejects_attribute_escape():
