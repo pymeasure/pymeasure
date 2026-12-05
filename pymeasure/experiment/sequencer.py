@@ -24,8 +24,11 @@
 
 from __future__ import annotations
 
+import ast
 import logging
+import operator
 import re
+from collections.abc import Callable
 from itertools import product
 from typing import Any
 
@@ -33,6 +36,88 @@ import numpy as np
 
 log = logging.getLogger(__name__)
 log.addHandler(logging.NullHandler())
+
+_BINARY_OPERATORS: dict[type[ast.operator], Callable[[Any, Any], Any]] = {
+    ast.Add: operator.add,
+    ast.Sub: operator.sub,
+    ast.Mult: operator.mul,
+    ast.Div: operator.truediv,
+    ast.FloorDiv: operator.floordiv,
+    ast.Mod: operator.mod,
+    ast.Pow: operator.pow,
+}
+
+_UNARY_OPERATORS: dict[type[ast.unaryop], Callable[[Any], Any]] = {
+    ast.UAdd: operator.pos,
+    ast.USub: operator.neg,
+}
+
+
+def _eval_safe_ast_node(node: ast.AST, namespace: dict[str, Any]) -> Any:
+    """Evaluate a restricted AST expression node against an allowlisted namespace."""
+    if isinstance(node, ast.Constant):
+        if isinstance(node.value, (int, float, complex, str, bool)) or node.value is None:
+            return node.value
+        raise SequenceEvaluationError(
+            f"Unsupported constant type in sequence expression: {type(node.value).__name__}"
+        )
+    if isinstance(node, ast.List):
+        return [_eval_safe_ast_node(elt, namespace) for elt in node.elts]
+    if isinstance(node, ast.Tuple):
+        return tuple(_eval_safe_ast_node(elt, namespace) for elt in node.elts)
+    if isinstance(node, ast.UnaryOp):
+        unary_op = _UNARY_OPERATORS.get(type(node.op))
+        if unary_op is None:
+            raise SequenceEvaluationError(
+                f"Unsupported unary operator in sequence expression: {type(node.op).__name__}"
+            )
+        return unary_op(_eval_safe_ast_node(node.operand, namespace))
+    if isinstance(node, ast.BinOp):
+        binary_op = _BINARY_OPERATORS.get(type(node.op))
+        if binary_op is None:
+            raise SequenceEvaluationError(
+                f"Unsupported binary operator in sequence expression: {type(node.op).__name__}"
+            )
+        return binary_op(
+            _eval_safe_ast_node(node.left, namespace),
+            _eval_safe_ast_node(node.right, namespace),
+        )
+    if isinstance(node, ast.Name):
+        if not isinstance(node.ctx, ast.Load) or node.id not in namespace:
+            raise NameError(f"name '{node.id}' is not defined")
+        value = namespace[node.id]
+        if callable(value):
+            raise SequenceEvaluationError(
+                f"Function '{node.id}' must be called in sequence expressions"
+            )
+        return value
+    if isinstance(node, ast.Call):
+        return _eval_safe_call(node, namespace)
+    raise SequenceEvaluationError(
+        f"Unsupported syntax element in sequence expression: {type(node).__name__}"
+    )
+
+
+def _eval_safe_call(node: ast.Call, namespace: dict[str, Any]) -> Any:
+    """Evaluate a direct call to an allowlisted callable with no star/double-star unpacking."""
+    if not isinstance(node.func, ast.Name):
+        raise SequenceEvaluationError(
+            "Only direct calls to allowed sequence functions are supported"
+        )
+    if node.func.id not in namespace:
+        raise NameError(f"name '{node.func.id}' is not defined")
+    func = namespace[node.func.id]
+    if not callable(func):
+        raise TypeError(f"'{node.func.id}' object is not callable")
+    args = [_eval_safe_ast_node(arg, namespace) for arg in node.args]
+    kwargs: dict[str, Any] = {}
+    for kw in node.keywords:
+        if kw.arg is None:
+            raise SequenceEvaluationError(
+                "Keyword argument unpacking is not supported in sequence expressions"
+            )
+        kwargs[kw.arg] = _eval_safe_ast_node(kw.value, namespace)
+    return func(*args, **kwargs)
 
 
 class SequenceEvaluationError(Exception):
@@ -164,9 +249,12 @@ class SequenceHandler:
         evaluated_string = None
         if len(string) > 0:
             try:
-                evaluated_string = eval(
-                    string, {"__builtins__": None}, SequenceHandler.SAFE_FUNCTIONS
+                tree = ast.parse(string.lstrip(), mode="eval")
+                evaluated_string = _eval_safe_ast_node(
+                    tree.body, SequenceHandler.SAFE_FUNCTIONS
                 )
+            except SequenceEvaluationError:
+                raise
             except TypeError:
                 if log_enabled:
                     log.error("TypeError, likely a typo in one of the " +
