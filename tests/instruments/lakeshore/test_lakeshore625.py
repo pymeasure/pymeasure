@@ -26,9 +26,13 @@ import pytest
 
 from pymeasure.instruments.lakeshore import lakeshore625
 from pymeasure.instruments.lakeshore.lakeshore625 import (
+    HardwareError,
+    HeaterState,
     LakeShore625,
     MagnetFaultError,
-    decode_errors,
+    OperationalError,
+    OperationStatus,
+    PSHError,
     heater_interlocked_range,
 )
 from pymeasure.test import expected_protocol
@@ -71,8 +75,9 @@ def clock(monkeypatch):
 
 
 def ramp_start(field=b"0", setf=b"SETF 1"):
-    """Pairs before a ramp: error pre-check, heater state, start field, live PSH?, setpoint."""
-    return [NO_ERRORS, HEATER_ON, (b"RDGF?", field), HEATER_ON, (setf, None)]
+    """Pairs before a ramp: error pre-check, heater state, start field, live PSH?, setpoint
+    and the error check after setting it."""
+    return [NO_ERRORS, HEATER_ON, (b"RDGF?", field), HEATER_ON, (setf, None), NO_ERRORS]
 
 
 def ramp_polls(polls, errors=None):
@@ -114,7 +119,7 @@ def test_field_setpoint_setter_queries_heater_first():
     """Heater switched on elsewhere since init: the live PSH? query unlocks the write."""
     with expected_protocol(
         LakeShore625,
-        [HEATER_ON, (b"SETF 1.5", None)],
+        [HEATER_ON, (b"SETF 1.5", None), NO_ERRORS],
     ) as inst:
         inst.field_setpoint = 1.5
 
@@ -156,7 +161,15 @@ def test_field_setpoint_setter_locked_while_heater_switching(heater_state):
 def test_field_setpoint_setter_every_write_queries_heater():
     with expected_protocol(
         LakeShore625,
-        [HEATER_ON, (b"SETF 1", None), HEATER_ON, (b"SETF 2", None), HEATER_OFF],
+        [
+            HEATER_ON,
+            (b"SETF 1", None),
+            NO_ERRORS,
+            HEATER_ON,
+            (b"SETF 2", None),
+            NO_ERRORS,
+            HEATER_OFF,
+        ],
     ) as inst:
         inst.field_setpoint = 1
         inst.field_setpoint = 2
@@ -168,7 +181,7 @@ def test_field_setpoint_interlock_is_per_instance():
     with (
         expected_protocol(
             LakeShore625,
-            [HEATER_ON, (b"SETF 1", None)],
+            [HEATER_ON, (b"SETF 1", None), NO_ERRORS],
         ) as inst_on,
         expected_protocol(
             LakeShore625,
@@ -180,65 +193,115 @@ def test_field_setpoint_interlock_is_per_instance():
             inst_off.field_setpoint = 1.0
 
 
-# persistent_heater ------------------------------------------------------------------------
+# field_limit ------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("limit", (0, -6.0))
+def test_field_limit_must_be_positive(limit):
+    with pytest.raises(ValueError, match="field_limit"):
+        LakeShore625("ASRL1::INSTR", field_limit=limit)  # raises before connecting
+
+
+def test_field_limit_sets_setpoint_range():
+    with expected_protocol(
+        LakeShore625,
+        [HEATER_ON, (b"SETF -2", None), NO_ERRORS, HEATER_ON],
+        field_limit=2.0,
+    ) as inst:
+        inst.field_setpoint = -2
+        with pytest.raises(ValueError):
+            inst.field_setpoint = 2.5
+
+
+# heater_state / heater_enabled ------------------------------------------------------------
 
 
 @pytest.mark.parametrize(
     "comm_pairs, value",
     (
-        ([(b"PSH?", b"0")], "off"),
-        ([(b"PSH?", b"1")], "on"),
-        ([(b"PSH?", b"2")], "warming"),
-        ([(b"PSH?", b"3")], "cooling"),
+        ([(b"PSH?", b"0")], HeaterState.OFF),
+        ([(b"PSH?", b"1")], HeaterState.ON),
+        ([(b"PSH?", b"2")], HeaterState.WARMING),
+        ([(b"PSH?", b"3")], HeaterState.COOLING),
     ),
 )
-def test_persistent_heater_getter(comm_pairs, value):
+def test_heater_state_getter(comm_pairs, value):
     with expected_protocol(
         LakeShore625,
         comm_pairs,
     ) as inst:
-        assert inst.persistent_heater == value
+        state = inst.heater_state
+        assert state is value
+        assert state == value.value  # StrEnum compares equal to its string
 
 
-def test_persistent_heater_setter_on_unlocks_setpoint():
+@pytest.mark.parametrize(
+    "comm_pairs, value",
+    (
+        ([(b"PSH?", b"0")], False),
+        ([(b"PSH?", b"1")], True),
+        ([(b"PSH?", b"2")], True),
+        ([(b"PSH?", b"3")], False),
+    ),
+)
+def test_heater_enabled_getter(comm_pairs, value):
     with expected_protocol(
         LakeShore625,
-        [(b"PSH 1", None), HEATER_ON, (b"SETF -2", None)],
+        comm_pairs,
     ) as inst:
-        inst.persistent_heater = "on"
+        assert inst.heater_enabled is value
+
+
+def test_heater_enabled_setter_true_then_on_unlocks_setpoint():
+    with expected_protocol(
+        LakeShore625,
+        [(b"PSH 1", None), NO_ERRORS, HEATER_ON, (b"SETF -2", None), NO_ERRORS],
+    ) as inst:
+        inst.heater_enabled = True
         inst.field_setpoint = -2
 
 
-def test_persistent_heater_setter_off_relocks_without_query():
+def test_heater_enabled_setter_false_relocks_without_query():
     """The private control is locked by the last known heater state, without a fresh PSH?."""
     with expected_protocol(
         LakeShore625,
-        [HEATER_ON, (b"SETF 1", None), (b"PSH 0", None)],
+        [HEATER_ON, (b"SETF 1", None), NO_ERRORS, (b"PSH 0", None), NO_ERRORS],
     ) as inst:
-        assert inst.persistent_heater == "on"  # unlocks the private control
+        assert inst.heater_state == HeaterState.ON  # unlocks the private control
         inst._field_setpoint = 1
-        inst.persistent_heater = "off"
+        inst.heater_enabled = False
         with pytest.raises(ValueError, match="interlock"):
             inst._field_setpoint = 1.0
 
 
-def test_persistent_heater_setter_on_keeps_private_control_locked():
-    """Writing "on" starts warming the switch; only a PSH? read reporting "on" unlocks."""
+def test_heater_enabled_setter_true_keeps_private_control_locked():
+    """Enabling starts warming the switch; only a PSH? read reporting "on" unlocks."""
     with expected_protocol(
         LakeShore625,
-        [(b"PSH 1", None)],
+        [(b"PSH 1", None), NO_ERRORS],
     ) as inst:
-        inst.persistent_heater = "on"
+        inst.heater_enabled = True
         with pytest.raises(ValueError, match="interlock"):
             inst._field_setpoint = 1.0
 
 
-def test_persistent_heater_setter_rejects_warming():
+def test_heater_warming_keeps_setpoint_locked():
+    with expected_protocol(
+        LakeShore625,
+        [HEATER_WARMING],
+    ) as inst:
+        assert inst.heater_enabled is True
+        with pytest.raises(ValueError, match="interlock"):
+            inst._field_setpoint = 1.0
+
+
+@pytest.mark.parametrize("value", ("on", 2, None))
+def test_heater_enabled_setter_rejects_non_bool(value):
     with (
         expected_protocol(LakeShore625, []) as inst,
         pytest.raises(ValueError),
     ):
-        inst.persistent_heater = "warming"
+        inst.heater_enabled = value
 
 
 def test_heater_parameters_getter():
@@ -249,18 +312,104 @@ def test_heater_parameters_getter():
         assert inst.heater_parameters == [1.0, 50.0, 10.0]
 
 
-# decode_errors ----------------------------------------------------------------------------
+# register bits (manual sec. 5.1.4.2.2 and 5.1.4.3) ----------------------------------------
+
+
+def test_register_bits_match_manual():
+    """The flags use auto(); pin every member to its documented bit."""
+    assert [m.value for m in OperationStatus] == [1, 2, 4]
+    assert [m.value for m in HardwareError] == [1, 2, 4, 8, 16, 32]
+    assert [m.value for m in OperationalError] == [1, 2, 4, 8, 16, 32, 64]
+    assert [m.value for m in PSHError] == [1, 2]
+    assert OperationStatus.PSH_STABLE == 4
+    assert HardwareError.DAC_PROCESSOR_NOT_RESPONDING == 32
+    assert OperationalError.MAGNET_QUENCH_DETECTED == 32
+    assert OperationalError.MAGNET_DISCHARGING_THROUGH_CROWBAR == 64
+    assert PSHError.SHORT_CIRCUIT == 2
+
+
+# check_errors -----------------------------------------------------------------------------
+
+
+def test_check_errors_none():
+    with expected_protocol(LakeShore625, [NO_ERRORS]) as inst:
+        assert inst.check_errors() == []
+
+
+def test_check_errors_returns_flags_of_non_fatal_errors(caplog):
+    with expected_protocol(LakeShore625, [(b"ERST?", b"000,005,000")]) as inst:
+        errors = inst.check_errors()
+    assert errors == [OperationalError.CALIBRATION_ERROR, OperationalError.HIGH_LINE_VOLTAGE]
+    assert "CALIBRATION_ERROR, HIGH_LINE_VOLTAGE" in caplog.text
 
 
 @pytest.mark.parametrize(
-    "reply, messages",
+    "reply, errors",
     (
-        ("000,032,000", ["magnet quench detected"]),
-        ("004,001,002", ["output over current", "calibration error", "PSH short circuit"]),
+        (b"000,032,000", [OperationalError.MAGNET_QUENCH_DETECTED]),
+        (
+            b"004,001,002",
+            [
+                HardwareError.OUTPUT_OVER_CURRENT,
+                OperationalError.CALIBRATION_ERROR,
+                PSHError.SHORT_CIRCUIT,
+            ],
+        ),
     ),
 )
-def test_decode_errors(reply, messages):
-    assert decode_errors(reply)[3] == messages
+def test_check_errors_raises_on_fatal(reply, errors):
+    with (
+        expected_protocol(LakeShore625, [(b"ERST?", reply)]) as inst,
+        pytest.raises(MagnetFaultError) as excinfo,
+    ):
+        inst.check_errors()
+    assert excinfo.value.errors == errors
+    assert errors[0].name in str(excinfo.value)
+
+
+def test_check_errors_logs_non_fatal_once_per_change(caplog):
+    with expected_protocol(
+        LakeShore625,
+        [(b"ERST?", b"000,001,000"), (b"ERST?", b"000,001,000"), (b"ERST?", b"000,004,000")],
+    ) as inst:
+        for _ in range(3):
+            inst.check_errors()
+    assert caplog.text.count("CALIBRATION_ERROR") == 1
+    assert caplog.text.count("HIGH_LINE_VOLTAGE") == 1
+
+
+def test_set_raises_on_fatal_error_after_write():
+    """Output-changing commands are followed by an error check (check_set_errors)."""
+    with (
+        expected_protocol(
+            LakeShore625,
+            [(b"SETI 1", None), (b"ERST?", b"000,016,000")],
+        ) as inst,
+        pytest.raises(MagnetFaultError, match="REMOTE_INHIBIT_DETECTED"),
+    ):
+        inst.current_setpoint = 1
+
+
+def test_error_status_getter():
+    with expected_protocol(
+        LakeShore625,
+        [(b"ERST?", b"001,016,000")],
+    ) as inst:
+        assert inst.error_status == (
+            HardwareError.TEMPERATURE_FAULT,
+            OperationalError.REMOTE_INHIBIT_DETECTED,
+            PSHError(0),
+        )
+
+
+def test_operation_status_getter():
+    with expected_protocol(
+        LakeShore625,
+        [(b"OPST?", b"006")],
+    ) as inst:
+        status = inst.operation_status
+        assert status == OperationStatus.RAMP_DONE | OperationStatus.PSH_STABLE
+        assert OperationStatus.COMPLIANCE not in status
 
 
 # wait_for_heater --------------------------------------------------------------------------
@@ -278,7 +427,7 @@ def test_wait_for_heater_until_on_and_stable(clock):
             (b"OPST?", b"006"),
         ],
     ) as inst:
-        inst.wait_for_heater("on")
+        inst.wait_for_heater(enabled=True)
     assert clock.sleeps == [1.0, 1.0]
 
 
@@ -290,7 +439,21 @@ def test_wait_for_heater_timeout(clock):
         ) as inst,
         pytest.raises(TimeoutError),
     ):
-        inst.wait_for_heater("on", timeout_s=0.5, poll_s=1.0)
+        inst.wait_for_heater(True, timeout_s=0.5, poll_s=1.0)
+
+
+def test_wait_for_heater_off(clock):
+    with expected_protocol(
+        LakeShore625,
+        [HEATER_COOLING, HEATER_OFF, (b"OPST?", b"004")],
+    ) as inst:
+        inst.wait_for_heater(enabled=False, timeout_s=60)
+    assert clock.sleeps == [1.0]
+
+
+def test_wait_for_heater_rejects_non_bool():
+    with expected_protocol(LakeShore625, []) as inst, pytest.raises(ValueError):
+        inst.wait_for_heater("on")  # pyright: ignore[reportArgumentType]
 
 
 # set_field_blocking -----------------------------------------------------------------------
@@ -319,10 +482,43 @@ def test_set_field_blocking_waits_for_warming_heater(clock):
             (b"RDGF?", b"0"),
             HEATER_ON,
             (b"SETF 1", None),
+            NO_ERRORS,
         ]
         + ramp_polls([(b"006", b"1.0")]),
     ) as inst:
         inst.set_field_blocking(1)
+
+
+def test_set_field_blocking_warm_up_counts_against_timeout(clock):
+    """Warming took 2 s of a 1.5 s budget: give up before sending a setpoint (no STOP)."""
+    with (
+        expected_protocol(
+            LakeShore625,
+            [
+                NO_ERRORS,
+                HEATER_WARMING,
+                HEATER_WARMING,
+                HEATER_WARMING,
+                HEATER_ON,
+                (b"OPST?", b"006"),
+                (b"RDGF?", b"0"),
+            ],
+        ) as inst,
+        pytest.raises(TimeoutError, match="before the ramp started"),
+    ):
+        inst.set_field_blocking(1, timeout_s=1.5)
+
+
+def test_set_field_blocking_warm_up_times_out(clock):
+    """The heater wait itself gets the overall budget instead of its own default."""
+    with (
+        expected_protocol(
+            LakeShore625,
+            [NO_ERRORS, HEATER_WARMING, HEATER_WARMING, HEATER_WARMING],
+        ) as inst,
+        pytest.raises(TimeoutError, match="heater"),
+    ):
+        inst.set_field_blocking(1, timeout_s=0.5)
 
 
 def test_set_field_blocking_finishes_on_mask_and_field(clock):
@@ -418,7 +614,7 @@ def test_set_field_blocking_fault_before_ramp_refuses(clock):
             LakeShore625,
             [(b"ERST?", b"000,032,000")],  # no SETF written
         ) as inst,
-        pytest.raises(MagnetFaultError, match="quench"),
+        pytest.raises(MagnetFaultError, match="MAGNET_QUENCH_DETECTED"),
     ):
         inst.set_field_blocking(1)
 
@@ -432,7 +628,7 @@ def test_set_field_blocking_quench_during_ramp_raises_without_stop(clock):
                 [(b"002", b"0.4"), (b"000", b"0.2")], errors=[b"000,000,000", b"000,096,000"]
             ),  # quench + crowbar
         ) as inst,
-        pytest.raises(MagnetFaultError, match="quench"),
+        pytest.raises(MagnetFaultError, match="MAGNET_QUENCH_DETECTED"),
     ):
         inst.set_field_blocking(1)
 
@@ -440,8 +636,15 @@ def test_set_field_blocking_quench_during_ramp_raises_without_stop(clock):
 def test_set_field_blocking_non_fatal_error_only_logged(clock, caplog):
     with expected_protocol(
         LakeShore625,
-        [(b"ERST?", b"000,001,000"), HEATER_ON, (b"RDGF?", b"0"), HEATER_ON, (b"SETF 1", None)]
+        [
+            (b"ERST?", b"000,001,000"),
+            HEATER_ON,
+            (b"RDGF?", b"0"),
+            HEATER_ON,
+            (b"SETF 1", None),
+            (b"ERST?", b"000,001,000"),
+        ]
         + ramp_polls([(b"006", b"1.0")], errors=[b"000,001,000"]),
     ) as inst:
         inst.set_field_blocking(1)
-    assert "calibration error" in caplog.text
+    assert caplog.text.count("CALIBRATION_ERROR") == 1  # persisting error logged once

@@ -23,75 +23,108 @@
 #
 import logging
 import time
+from collections.abc import Iterable
+from enum import IntFlag, StrEnum, auto
 
 from pyvisa.constants import Parity, StopBits
 
-from pymeasure.instruments import IEEE4882Mixin, Instrument
+from pymeasure.instruments import AdapterType, IEEE4882Mixin, Instrument
 from pymeasure.instruments.validators import strict_discrete_set, strict_range
 
 log = logging.getLogger(__name__)
 log.addHandler(logging.NullHandler())
 
-# Status and error bits (manual sec. 5.1.4.2.2 and 5.1.4.3) -----------------------------------
+# Status and error registers (manual sec. 5.1.4.2.2 and 5.1.4.3) ------------------------------
 
-OPST_COMPLIANCE = 1
-OPST_RAMP_DONE = 2
-OPST_PSH_STABLE = 4
-OPST_DONE_MASK = OPST_RAMP_DONE | OPST_PSH_STABLE
 
-HARDWARE_ERRORS = {
-    0: "temperature fault",
-    1: "low line voltage",
-    2: "output over current",
-    3: "output over voltage",
-    4: "output control failure",
-    5: "DAC processor not responding",
+class OperationStatus(IntFlag):
+    """Bits of the operational status register (``OPST?``)."""
+
+    COMPLIANCE = auto()
+    RAMP_DONE = auto()
+    PSH_STABLE = auto()
+
+
+class HardwareError(IntFlag):
+    """Bits of the hardware error register (first field of ``ERST?``). All are fatal."""
+
+    TEMPERATURE_FAULT = auto()
+    LOW_LINE_VOLTAGE = auto()
+    OUTPUT_OVER_CURRENT = auto()
+    OUTPUT_OVER_VOLTAGE = auto()
+    OUTPUT_CONTROL_FAILURE = auto()
+    DAC_PROCESSOR_NOT_RESPONDING = auto()
+
+
+class OperationalError(IntFlag):
+    """Bits of the operational error register (second field of ``ERST?``)."""
+
+    CALIBRATION_ERROR = auto()
+    EXTERNAL_CURRENT_PROGRAM_ERROR = auto()
+    HIGH_LINE_VOLTAGE = auto()
+    TEMPERATURE_HIGH = auto()
+    REMOTE_INHIBIT_DETECTED = auto()
+    MAGNET_QUENCH_DETECTED = auto()
+    MAGNET_DISCHARGING_THROUGH_CROWBAR = auto()
+
+
+class PSHError(IntFlag):
+    """Bits of the persistent switch heater error register (third field of ``ERST?``).
+    All are fatal."""
+
+    OPEN_CIRCUIT = auto()
+    SHORT_CIRCUIT = auto()
+
+
+#: Operational errors that abort a ramp. All hardware errors and both PSH errors are fatal.
+FATAL_OPERATIONAL_ERRORS = (
+    OperationalError.REMOTE_INHIBIT_DETECTED
+    | OperationalError.MAGNET_QUENCH_DETECTED
+    | OperationalError.MAGNET_DISCHARGING_THROUGH_CROWBAR
+)
+
+
+class HeaterState(StrEnum):
+    """State of the persistent switch heater as reported by ``PSH?``."""
+
+    OFF = "off"
+    ON = "on"
+    WARMING = "warming"
+    COOLING = "cooling"
+
+
+_HEATER_STATE_CODES = {
+    HeaterState.OFF: 0,
+    HeaterState.ON: 1,
+    HeaterState.WARMING: 2,
+    HeaterState.COOLING: 3,
 }
-OPERATIONAL_ERRORS = {
-    0: "calibration error",
-    1: "external current program error",
-    2: "high line voltage",
-    3: "temperature high",
-    4: "remote inhibit detected",
-    5: "magnet quench detected",
-    6: "magnet discharging through crowbar",
-}
-PSH_ERRORS = {
-    0: "PSH open circuit",
-    1: "PSH short circuit",
-}
-
-#: Bits that abort a ramp. All hardware errors and both PSH errors are fatal.
-FATAL_OPERATIONAL_BITS = 0b111_0000  # remote inhibit, quench, crowbar discharge
-
-HEATER_STATES = {"off": 0, "on": 1, "warming": 2, "cooling": 3}
 
 
 class MagnetFaultError(RuntimeError):
-    """Raised when the supply reports a fatal hardware, operational or PSH error."""
+    """Raised when the supply reports a fatal hardware, operational or PSH error.
 
-
-def _bits(value, table):
-    return [table[b] for b in sorted(table) if value & (1 << b)]
-
-
-def decode_errors(reply):
-    """Decode an ``ERST?`` reply ``"hhh,ooo,ppp"``.
-
-    :returns: ``(hardware, operational, psh, messages)``; the first three are the integer
-        registers, ``messages`` lists the set bits (hardware, then operational, then PSH).
+    :param message: Error message.
+    :param errors: The active error flags (members of :class:`.HardwareError`,
+        :class:`.OperationalError` and :class:`.PSHError`).
     """
-    hardware, operational, psh = (int(v) for v in str(reply).split(","))
-    messages = (
-        _bits(hardware, HARDWARE_ERRORS)
-        + _bits(operational, OPERATIONAL_ERRORS)
-        + _bits(psh, PSH_ERRORS)
-    )
-    return hardware, operational, psh, messages
+
+    def __init__(self, message, errors=()):
+        super().__init__(message)
+        self.errors = list(errors)
 
 
-def _is_fatal(hardware, operational, psh):
-    return bool(hardware or (operational & FATAL_OPERATIONAL_BITS) or psh)
+def _is_fatal(error):
+    """Whether a single error flag aborts operation: all hardware and PSH errors, and the
+    operational errors in :data:`.FATAL_OPERATIONAL_ERRORS`."""
+    if isinstance(error, OperationalError):
+        return error in FATAL_OPERATIONAL_ERRORS
+    return True
+
+
+def _names(errors: Iterable[IntFlag]) -> str:
+    """Comma-separated member names of single-bit error flags."""
+    return ", ".join(str(error.name) for error in errors)
 
 
 def heater_interlocked_range(value, values):
@@ -104,26 +137,22 @@ def heater_interlocked_range(value, values):
     return strict_range(value, values)
 
 
-def _settable_heater_state(value, values):
-    """Only ``"off"`` and ``"on"`` can be set; warming/cooling are read-only states."""
-    return strict_discrete_set(value, ["off", "on"])
-
-
 class LakeShore625(IEEE4882Mixin, Instrument):
     """Lake Shore Model 625 superconducting magnet power supply.
 
     :param adapter: PyVISA resource name or adapter instance.
     :param name: Instrument name.
-    :param field_limit: Largest absolute field setpoint (T) the driver accepts. Set it to your
-        magnet's rating; the default (6 T) is not a property of the supply.
+    :param field_limit: Largest absolute field setpoint (T) the driver accepts, a positive
+        number; setpoints in ``[-field_limit, field_limit]`` are allowed. Set it to your magnet's
+        rating; the default (6 T) is not a property of the supply.
     :param kwargs: Passed to :class:`~pymeasure.instruments.Instrument`. Serial settings
         (9600 baud, 7 data bits, odd parity, 1 stop bit) are applied only to ASRL resources.
 
     .. code-block:: python
 
         magnet = LakeShore625("ASRL3::INSTR")
-        magnet.persistent_heater = "on"
-        magnet.wait_for_heater("on")
+        magnet.heater_enabled = True
+        magnet.wait_for_heater(enabled=True)
         magnet.set_field_blocking(1.0)
     """
 
@@ -131,17 +160,23 @@ class LakeShore625(IEEE4882Mixin, Instrument):
     ramp_status_query_delay = 0.5
 
     def __init__(
-        self, adapter, name="Lake Shore 625 magnet power supply", field_limit=6.0, **kwargs
+        self,
+        adapter: AdapterType,
+        name: str = "Lake Shore 625 magnet power supply",
+        field_limit: float = 6.0,
+        **kwargs,
     ):
         asrl = {"baud_rate": 9600, "data_bits": 7, "parity": Parity.odd, "stop_bits": StopBits.one}
         asrl.update(kwargs.pop("asrl", {}))
         kwargs.setdefault("write_termination", "\r\n")
         kwargs.setdefault("read_termination", "\r\n")
         kwargs.setdefault("timeout", 3000)
+        if field_limit <= 0:
+            raise ValueError(f"field_limit must be positive, got {field_limit!r}")
         super().__init__(adapter, name, asrl=asrl, **kwargs)
-        self._field_range = [-abs(field_limit), abs(field_limit)]
-        self._field_setpoint_values = None  # locked until a PSH? query reports "on"
-        self._last_error_reply = None
+        self._field_range = [-field_limit, field_limit]
+        self._field_setpoint_values = None  # locked until a PSH? query reports HeaterState.ON
+        self._last_error_registers = None
 
     @property
     def options(self):
@@ -166,16 +201,17 @@ class LakeShore625(IEEE4882Mixin, Instrument):
 
     error_status = Instrument.measurement(
         "ERST?",
-        """Get the raw error registers "hardware,operational,PSH".""",
+        """Get the error registers as a tuple of :class:`.HardwareError`,
+        :class:`.OperationalError` and :class:`.PSHError` flags.""",
         cast=int,
-        get_process_list=lambda v: ",".join(f"{x:03d}" for x in v),
+        get_process_list=lambda v: (HardwareError(v[0]), OperationalError(v[1]), PSHError(v[2])),
     )
 
     operation_status = Instrument.measurement(
         "OPST?",
-        """Get the operational status register (4 PSH stable, 2 ramp done,
-        1 compliance).""",
+        """Get the operational status register (:class:`.OperationStatus` flags).""",
         cast=int,
+        get_process=OperationStatus,
     )
 
     # Controls ---------------------------------------------------------------------------------
@@ -186,6 +222,7 @@ class LakeShore625(IEEE4882Mixin, Instrument):
         """Control the output current setpoint in A (no heater interlock).""",
         validator=strict_range,
         values=[-60.1, 60.1],
+        check_set_errors=True,
     )
 
     ramp_rate = Instrument.control(
@@ -194,12 +231,14 @@ class LakeShore625(IEEE4882Mixin, Instrument):
         """Control the output current ramp rate in A/s.""",
         validator=strict_range,
         values=[0.0001, 99.999],
+        check_set_errors=True,
     )
 
     current_limit = Instrument.control(
         "LIMIT?",
         "LIMIT %g",
         """Control the output current limit in A.""",
+        check_set_errors=True,
     )
 
     _field_setpoint = Instrument.control(
@@ -210,30 +249,49 @@ class LakeShore625(IEEE4882Mixin, Instrument):
         validator=heater_interlocked_range,
         values=None,
         dynamic=True,
+        check_set_errors=True,
     )
 
-    _persistent_heater = Instrument.control(
+    _heater_state = Instrument.measurement(
         "PSH?",
-        "PSH %d",
-        """Control the persistent switch heater without updating the interlock.""",
-        validator=_settable_heater_state,
-        values=HEATER_STATES,
+        """Get the persistent switch heater state without updating the interlock.""",
+        values=_HEATER_STATE_CODES,
         map_values=True,
     )
 
+    _heater_enabled = Instrument.setting(
+        "PSH %d",
+        """Set the persistent switch heater on or off without updating the interlock.""",
+        validator=strict_discrete_set,
+        values={True: 1, False: 0},
+        map_values=True,
+        check_set_errors=True,
+    )
+
     @property
-    def persistent_heater(self):
-        """Control the persistent switch heater ("off" or "on"; reading can also return
-        "warming" or "cooling"). Reading updates the field setpoint interlock; setting "off"
-        locks it immediately, setting "on" leaves it locked until a read reports "on"."""
-        state = self._persistent_heater
-        self._field_setpoint_values = self._field_range if state == "on" else None
+    def heater_state(self):
+        """Get the persistent switch heater state (:class:`.HeaterState`: off, on, warming or
+        cooling). Every read updates the field setpoint interlock, which is unlocked only while
+        the state is :attr:`.HeaterState.ON`."""
+        state = HeaterState(self._heater_state)
+        self._field_setpoint_values = self._field_range if state == HeaterState.ON else None
         return state
 
-    @persistent_heater.setter
-    def persistent_heater(self, state):
-        self._persistent_heater = state
-        if state == "off":
+    @property
+    def heater_enabled(self):
+        """Control whether the persistent switch heater is enabled (bool).
+
+        Reading returns True while the heater is powered, i.e. in the states on and warming
+        (see :attr:`heater_state` for the full state). Setting False locks the field setpoint
+        immediately; setting True leaves it locked until :attr:`heater_state` reports
+        :attr:`.HeaterState.ON`, use :meth:`wait_for_heater` for that.
+        """
+        return self.heater_state in (HeaterState.ON, HeaterState.WARMING)
+
+    @heater_enabled.setter
+    def heater_enabled(self, enabled):
+        self._heater_enabled = enabled
+        if not enabled:
             self._field_setpoint_values = None
 
     @property
@@ -244,7 +302,7 @@ class LakeShore625(IEEE4882Mixin, Instrument):
 
     @field_setpoint.setter
     def field_setpoint(self, value):
-        self.persistent_heater  # noqa: B018
+        self.heater_state  # noqa: B018  (refreshes the interlock)
         self._field_setpoint = value
 
     # Methods ----------------------------------------------------------------------------------
@@ -254,38 +312,52 @@ class LakeShore625(IEEE4882Mixin, Instrument):
         self.write("STOP")
 
     def check_errors(self):
-        """Query ``ERST?``; raise :class:`MagnetFaultError` on a fatal error, log the rest.
+        """Read the error registers (:attr:`error_status`) and log the active errors.
 
-        Non-fatal errors are logged once per change of the error registers.
+        Fatal errors (all :class:`.HardwareError` and :class:`.PSHError` bits and the
+        operational errors in :data:`.FATAL_OPERATIONAL_ERRORS`) are logged and raised as
+        :class:`.MagnetFaultError`. Non-fatal errors are logged as warnings, once per change of
+        the error registers, so that polling during a ramp does not repeat them.
 
-        :returns: List of active error messages.
+        Called after setting a property with ``check_set_errors=True``, i.e. after every
+        command that changes the output.
+
+        :returns: List of active error flags (one member per set bit).
+        :raises MagnetFaultError: If a fatal error is active.
         """
-        reply = self.ask("ERST?")
-        hardware, operational, psh, messages = decode_errors(reply)
-        if _is_fatal(hardware, operational, psh):
-            raise MagnetFaultError(f"{self.name}: {', '.join(messages)} (ERST? {reply})")
-        if messages and reply != self._last_error_reply:
-            log.warning("%s: %s", self.name, ", ".join(messages))
-        self._last_error_reply = reply
-        return messages
+        registers = self.error_status
+        errors = [error for register in registers for error in register]
+        fatal = [error for error in errors if _is_fatal(error)]
+        if fatal:
+            message = f"{self.name}: {_names(errors)}"
+            log.error(message)
+            raise MagnetFaultError(message, errors)
+        if errors and registers != self._last_error_registers:
+            log.warning("%s: %s", self.name, _names(errors))
+        self._last_error_registers = registers
+        return errors
 
-    def wait_for_heater(self, state="on", timeout_s=None, poll_s=1.0):
-        """Block until the heater reports ``state`` and the switch is stable (OPST? bit 2).
+    def wait_for_heater(self, enabled=True, timeout_s=None, poll_s=1.0):
+        """Block until the heater has settled on or off and the switch is stable.
 
-        :param state: "on" or "off".
+        Settled means :attr:`heater_state` is on (``enabled=True``) or off (``enabled=False``)
+        and :attr:`operation_status` has :attr:`.OperationStatus.PSH_STABLE` set.
+
+        :param enabled: True to wait for the heater to be on, False for off.
         :param timeout_s: Timeout in s; default is twice the heater delay (PSHS?) plus 10 s.
         :param poll_s: Polling interval in s.
         :raises TimeoutError: If the state is not reached in time.
         """
-        strict_discrete_set(state, ["off", "on"])
+        strict_discrete_set(enabled, [True, False])
+        target = HeaterState.ON if enabled else HeaterState.OFF
         if timeout_s is None:
             timeout_s = 2 * self.heater_parameters[2] + 10
         start = time.perf_counter()
         while True:
-            if self.persistent_heater == state and self.operation_status & OPST_PSH_STABLE:
+            if self.heater_state == target and OperationStatus.PSH_STABLE in self.operation_status:
                 return
             if time.perf_counter() - start > timeout_s:
-                raise TimeoutError(f"{self.name}: heater not '{state}' after {timeout_s} s")
+                raise TimeoutError(f"{self.name}: heater not {target} after {timeout_s} s")
             time.sleep(poll_s)
 
     def set_field_blocking(
@@ -299,32 +371,44 @@ class LakeShore625(IEEE4882Mixin, Instrument):
         ramp rate is unknown.
 
         :param field: Target field in T.
-        :param timeout_s: Overall timeout in s (None: no overall timeout).
+        :param timeout_s: Overall timeout in s, including waiting for a warming heater (None: no
+            overall timeout; a warming heater then gets the :meth:`wait_for_heater` default).
         :param stall_s: Stop if the field has not moved by more than ``tolerance`` for this
-            long.
+            long. A ramp slower than about ``tolerance / stall_s`` (2 mT/min with the defaults)
+            is therefore treated as stalled and stopped; raise ``stall_s`` for slow ramps.
         :param min_poll: Shortest polling interval in s.
         :param max_poll: Longest polling interval in s.
         :param tolerance: Field tolerance in T.
         :raises MagnetFaultError: On a fatal error before or during the ramp (no STOP sent).
-        :raises TimeoutError: On a stall or timeout (after sending STOP).
+        :raises TimeoutError: On a stall or timeout during the ramp (after sending STOP), or if
+            the timeout expires before the ramp starts (nothing sent).
         :raises ValueError: If the heater interlock or the field range refuses the setpoint.
         """
+        start = time.perf_counter()
         self.check_errors()
-        if self.persistent_heater == "warming":
-            self.wait_for_heater("on")
+        if self.heater_state == HeaterState.WARMING:
+            remaining = None if timeout_s is None else timeout_s - (time.perf_counter() - start)
+            self.wait_for_heater(True, timeout_s=remaining)
         start_field = self.field
+        if timeout_s is not None and time.perf_counter() - start > timeout_s:
+            raise TimeoutError(
+                f"{self.name}: timeout of {timeout_s} s expired before the ramp started"
+            )
         log.info("%s: ramping field from %g T to %g T", self.name, start_field, field)
         self.field_setpoint = field
-        start = time.perf_counter()
-        last_t, last_b = start, start_field
-        progress_t, progress_b = start, start_field
+        ramp_start = time.perf_counter()
+        last_t, last_b = ramp_start, start_field
+        progress_t, progress_b = ramp_start, start_field
+        done = OperationStatus.RAMP_DONE | OperationStatus.PSH_STABLE
         while True:
-            status = int(self.ask("OPST?", query_delay=self.ramp_status_query_delay))
+            status = OperationStatus(
+                int(self.ask("OPST?", query_delay=self.ramp_status_query_delay))
+            )
             b = self.field
             t = time.perf_counter()
             self.check_errors()
-            if (status & OPST_DONE_MASK) == OPST_DONE_MASK and abs(b - field) <= tolerance:
-                log.info("%s: field ramp finished in %.2f s", self.name, t - start)
+            if done in status and abs(b - field) <= tolerance:
+                log.info("%s: field ramp finished in %.2f s", self.name, t - ramp_start)
                 return
             if abs(b - progress_b) > tolerance:
                 progress_t, progress_b = t, b

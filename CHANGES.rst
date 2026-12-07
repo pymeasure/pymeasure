@@ -40,6 +40,7 @@ Changed
 
 Instruments
 -----------
+- Add Lake Shore 625 superconducting magnet power supply (@dericy, #1588)
 - Fix Yokogawa AQ6370 :code:`authenticate_ethernet` to compare responses case-insensitively (older firmware such as the AQ6370B answers in lower case) and raise :code:`ConnectionError` instead of asserting.
 
 GUI
