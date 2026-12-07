@@ -52,6 +52,14 @@ def test_channel_1_pulse_duty_cycle_setter():
         inst.channel_1.pulse_duty_cycle = 0.1
 
 
+def test_channel_1_pulse_duty_cycle_setter():
+    with expected_protocol(
+            DG800,
+            [(b':SOUR1:FUNC:PULS:DCYC 0.100000', None)],
+    ) as inst:
+        inst.channel_1.duty_cycle = 0.1
+
+
 @pytest.mark.parametrize("comm_pairs, value", (
     ([(b':SOUR1:FUNC:PULS:DCYC?', b'1.000000E-01\n')],
      0.1),
@@ -217,7 +225,7 @@ def test_channel_1_ramp_setter():
             DG800,
             [(b':SOUR1:APPL:RAMP 500.000000,1.000000,0.000000,0.000000', None)],
     ) as inst:
-        inst.channel_1.ramp = (500, 1, 0, 0)
+        inst.channel_1.triangle = (500, 1, 0, 0)
 
 
 @pytest.mark.parametrize("comm_pairs, value", (

@@ -46,6 +46,17 @@ class VoltageChannel(RigolGeneratorChannel):
         map_values=True,
     )
 
+    triangle = Channel.setting(
+        ":SOUR{ch}:APPL:RAMP %f,%f,%f,%f",
+        """
+        Set the waveform generator to output a triangle wave of specified parameters
+        :param int freq: The frequency of the wave in Hz
+        :param float ampl: The peak to peak amplitude of the wave in V
+        :param float offset: The DC offset of the wave in V
+        :param float phase: The phase offset of the wave in degrees
+        """,
+    )
+
     noise = Channel.setting(
         ":SOUR{ch}:APPL:NOIS %f,%f",
         """
@@ -73,6 +84,29 @@ class VoltageChannel(RigolGeneratorChannel):
 class DG800(RigolGenerator):
     """Represents a Rigol DG800-series waveform generator
     and provides a high-level for interacting with the instrument
+
+    The :class:`~pymeasure.instruments.rigol.DG800` driver supports the
+    DG811, DG812, DG821, DG822, DG831, and DG832 models.
+    It exposes voltage channels, and selected system and storage functions.
+
+    Connection
+    ==========
+
+    Connect with any VISA resource supported by the generator.
+    For example:
+
+    .. code-block:: python
+
+        from pymeasure.instruments.rigol import DG800
+
+        fgen=DG800('USB0::0x1AB1::0x643::DG8A221200686::INSTR')
+
+        try:
+            print(fgen.id)
+            print(fgen.channel_1.waveform)
+            print(fgen.channel_1.load)
+        finally:
+            fgen.shutdown()
     """
 
     def __init__(self, adapter, name="DG800", **kwargs):

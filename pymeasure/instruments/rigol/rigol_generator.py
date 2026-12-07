@@ -38,28 +38,30 @@ from pymeasure.instruments.validators import (
 
 class EventStatusByte(IntFlag):
     """Event Status Register (ESR) flags."""
+
     NONE = 0
-    OPC = 1            # Bit 0: Operation Complete
-    B1 = 2             # Bit 1: unused
-    QYE = 4            # Bit 2: Query Error
-    DDE = 8            # Bit 3: Device Specific Error
-    EXE = 16           # Bit 4: Execution Error
-    CME = 32           # Bit 5: Command Error
-    B6 = 64            # Bit 6: unused
-    PON = 128          # Bit 7: Power On
+    OPC = 1     # Bit 0: Operation Complete
+    B1 = 2      # Bit 1: unused
+    QYE = 4     # Bit 2: Query Error
+    DDE = 8     # Bit 3: Device Specific Error
+    EXE = 16    # Bit 4: Execution Error
+    CME = 32    # Bit 5: Command Error
+    B6 = 64     # Bit 6: unused
+    PON = 128   # Bit 7: Power On
 
 
 class StatusByte(IntFlag):
     """Status Byte (STB) flags."""
+
     NONE = 0
-    B0 = 1             # Bit 0: unused
-    B1 = 2             # Bit 1: unused
-    ERR_QUEUE = 4      # Bit 2: Error(s) in Queue
-    QDS = 8            # Bit 3: Questionable Data Summary
-    MAV = 16           # Bit 4: Message Available
-    SES = 32           # Bit 5: Standard Event Summary
-    MSS = 64           # Bit 6: Master Summary Status
-    OSR = 128          # Bit 7: Operation Status Register
+    B0 = 1          # Bit 0: unused
+    B1 = 2          # Bit 1: unused
+    ERR_QUEUE = 4   # Bit 2: Error(s) in Queue
+    QDS = 8         # Bit 3: Questionable Data Summary
+    MAV = 16        # Bit 4: Message Available
+    SES = 32        # Bit 5: Standard Event Summary
+    MSS = 64        # Bit 6: Master Summary Status
+    OSR = 128       # Bit 7: Operation Status Register
 
 
 class RigolGeneratorChannel(Channel):
@@ -100,7 +102,7 @@ class RigolGeneratorChannel(Channel):
         """Control the output impedance of a given channel.
          Returns 9.9e+37 for infinite impedance.""",
         validator=joined_validators(strict_discrete_set, strict_range),
-        values=[['INF'], [1, 10000]],
+        values=[["INF"], [1, 10000]],
     )
 
     polarity = Channel.control(
@@ -116,8 +118,7 @@ class RigolGeneratorChannel(Channel):
     sync_enabled = Channel.control(
         ":OUTP{ch}:SYNC?",
         ":OUTP{ch}:SYNC %s",
-        """Control the synchronization flag.
-          True if the channel triggers the synchronization connector and False if not """,
+        """Control whether the channel triggers the synchronization connector or not.""",
         validator=truncated_discrete_set,
         values={True: "ON", False: "OFF"},
         map_values=True,
@@ -137,7 +138,7 @@ class RigolGeneratorChannel(Channel):
     frequency = Channel.control(
         ":SOUR{ch}:FREQ?",
         ":SOUR{ch}:FREQ %f",
-        """ Control the output frequency (Hz)"""
+        """Control the output frequency (Hz)."""
     )
 
     waveform = Channel.measurement(
@@ -187,20 +188,6 @@ class RigolGeneratorChannel(Channel):
         """,
     )
 
-    # FIXME: model-dependent behavior: DG800 uses current ramp symmetry (default:50%, i.e. triangle)
-    #       whereas e.g. DG6000 uses the max symmetry and overwrites the current symmetry setting
-    #       with it (... and has a separate triangle command)
-    ramp = Channel.setting(
-        ":SOUR{ch}:APPL:RAMP %f,%f,%f,%f",
-        """
-        Set the waveform generator to output a ramp wave of specified parameters
-        :param int freq: The frequency of the wave in Hz
-        :param float ampl: The peak to peak amplitude of the wave in V
-        :param float offset: The DC offset of the wave in V
-        :param float phase: The phase offset of the wave in degrees
-        """,
-    )
-
     pulse = Channel.setting(
         ":SOUR{ch}:APPL:PULS %f,%f,%f,%f",
         """
@@ -221,6 +208,16 @@ class RigolGeneratorChannel(Channel):
         """,
     )
 
+    duty_cycle = Channel.control(
+        ":SOUR{ch}:FUNC:PULS:DCYC?",
+        ":SOUR{ch}:FUNC:PULS:DCYC %f",
+        """
+        Control the duty cycle of pulses out of the waveform generator. (float)
+        .. deprecated :: 0.17.0
+           Use :meth:`pulse_duty_cycle` instead.
+        """,
+    )
+
     pulse_width = Channel.control(
         ":SOUR{ch}:FUNC:PULS:WIDT?",
         ":SOUR{ch}:FUNC:PULS:WIDT %f",
@@ -233,11 +230,15 @@ class RigolGeneratorChannel(Channel):
 class RigolGenerator(SCPIMixin, Instrument):
     """Provide the SCPI core shared by supported Rigol generator families.
 
+    The shared Rigol generator classes collect SCPI commands whose syntax and
+    semantics are common to the supported Rigol generator families. Instrument
+    drivers inherit from these classes and provide model-dependent validators and
+    value sets through dynamic properties.
+
     :param adapter: Adapter object or resource identifier used for communication.
     :param name: Name of the instrument.
     :param kwargs: Additional arguments passed to :class:`~pymeasure.adapters.VISAAdapter` when
         ``adapter`` is a string or integer; discarded when it is an Adapter object.
-
     """
 
     def __init__(self, adapter: AdapterType, name: str = "Rigol generator", **kwargs):
@@ -246,7 +247,7 @@ class RigolGenerator(SCPIMixin, Instrument):
     event_status = Instrument.measurement(
         "*ESR?",
         """Get and clear the Standard Event Status Register (ESR, IntFlag).""",
-        cast=lambda v: EventStatusByte(int(v))
+        cast=lambda v: EventStatusByte(int(v)),
     )
 
     def wait_for_opc(self, timeout: float = 10) -> None:
