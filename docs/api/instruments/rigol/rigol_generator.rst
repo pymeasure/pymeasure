@@ -9,4 +9,4 @@ Rigol Generator Base
 .. autoclass:: pymeasure.instruments.rigol.rigol_generator.RigolGeneratorChannel
     :members:
     :show-inheritance:
-    
+

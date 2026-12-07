@@ -26,5 +26,6 @@ from pymeasure.instruments.rigol import DG800, RigolGenerator
 
 # for now all test code is in test_rigol_dg800(_with_device).py
 
+
 def test_rigol_generator_drivers_share_protocol_base():
     assert issubclass(DG800, RigolGenerator)
