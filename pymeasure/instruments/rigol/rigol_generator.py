@@ -214,7 +214,7 @@ class RigolGeneratorChannel(Channel):
         """
         Control the duty cycle of pulses out of the waveform generator. (float)
         .. deprecated :: 0.17.0
-           Use :meth:`pulse_duty_cycle` instead.
+        Use :meth:`pulse_duty_cycle` instead.
         """,
     )
 

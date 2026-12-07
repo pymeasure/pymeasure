@@ -52,7 +52,7 @@ def test_channel_1_pulse_duty_cycle_setter():
         inst.channel_1.pulse_duty_cycle = 0.1
 
 
-def test_channel_1_pulse_duty_cycle_setter():
+def test_channel_1_pulse_duty_cycle_setter_deprecated():
     with expected_protocol(
             DG800,
             [(b':SOUR1:FUNC:PULS:DCYC 0.100000', None)],
