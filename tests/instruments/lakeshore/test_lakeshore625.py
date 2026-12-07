@@ -75,9 +75,18 @@ def clock(monkeypatch):
 
 
 def ramp_start(field=b"0", setf=b"SETF 1"):
-    """Pairs before a ramp: error pre-check, heater state, start field, live PSH?, setpoint
-    and the error check after setting it."""
-    return [NO_ERRORS, HEATER_ON, (b"RDGF?", field), HEATER_ON, (setf, None), NO_ERRORS]
+    """Pairs before a ramp: error pre-check, heater state, start field, live PSH?, setpoint,
+    the error check after setting it and the read-back of the accepted setpoint."""
+    accepted = setf.split()[1]
+    return [
+        NO_ERRORS,
+        HEATER_ON,
+        (b"RDGF?", field),
+        HEATER_ON,
+        (setf, None),
+        NO_ERRORS,
+        (b"SETF?", accepted),
+    ]
 
 
 def ramp_polls(polls, errors=None):
@@ -213,6 +222,37 @@ def test_field_limit_sets_setpoint_range():
             inst.field_setpoint = 2.5
 
 
+# limits and field units ------------------------------------------------------------------
+
+
+def test_limits_getter():
+    with expected_protocol(
+        LakeShore625,
+        [(b"LIMIT?", b"+60.1000,+5.0000,+99.9990")],
+    ) as inst:
+        assert inst.limits == (60.1, 5.0, 99.999)
+
+
+def test_limits_setter_sends_all_three_values():
+    with expected_protocol(
+        LakeShore625,
+        [(b"LIMIT 10,2.5,0.1", None), NO_ERRORS],
+    ) as inst:
+        inst.limits = (10, 2.5, 0.1)
+
+
+@pytest.mark.parametrize("value", ((70, 2.5, 0.1), (10, 6, 0.1), (10, 2.5, 0), (10, 2.5)))
+def test_limits_setter_rejects_invalid(value):
+    with expected_protocol(LakeShore625, []) as inst, pytest.raises(ValueError):
+        inst.limits = value
+
+
+@pytest.mark.parametrize("reply, value", ((b"0,+0.1000", ("T", 0.1)), (b"1,+1.0000", ("kG", 1.0))))
+def test_field_units_getter(reply, value):
+    with expected_protocol(LakeShore625, [(b"FLDS?", reply)]) as inst:
+        assert inst.field_units == value
+
+
 # heater_state / heater_enabled ------------------------------------------------------------
 
 
@@ -281,6 +321,20 @@ def test_heater_enabled_setter_true_keeps_private_control_locked():
         [(b"PSH 1", None), NO_ERRORS],
     ) as inst:
         inst.heater_enabled = True
+        with pytest.raises(ValueError, match="interlock"):
+            inst._field_setpoint = 1.0
+
+
+def test_heater_enabled_false_locks_even_if_error_check_raises():
+    """The interlock is locked before PSH 0 is written, so a fault reported by the error
+    check after the write cannot leave the field setpoint unlocked."""
+    with expected_protocol(
+        LakeShore625,
+        [HEATER_ON, (b"PSH 0", None), (b"ERST?", b"000,016,000")],
+    ) as inst:
+        assert inst.heater_state == HeaterState.ON  # unlocks the private control
+        with pytest.raises(MagnetFaultError):
+            inst.heater_enabled = False
         with pytest.raises(ValueError, match="interlock"):
             inst._field_setpoint = 1.0
 
@@ -483,6 +537,7 @@ def test_set_field_blocking_waits_for_warming_heater(clock):
             HEATER_ON,
             (b"SETF 1", None),
             NO_ERRORS,
+            (b"SETF?", b"1"),
         ]
         + ramp_polls([(b"006", b"1.0")]),
     ) as inst:
@@ -519,6 +574,15 @@ def test_set_field_blocking_warm_up_times_out(clock):
         pytest.raises(TimeoutError, match="heater"),
     ):
         inst.set_field_blocking(1, timeout_s=0.5)
+
+
+def test_set_field_blocking_uses_accepted_setpoint(clock):
+    """%g rounds 1.234567 to 1.23457; completion is judged against the read-back setpoint."""
+    with expected_protocol(
+        LakeShore625,
+        ramp_start(setf=b"SETF 1.23457") + ramp_polls([(b"006", b"1.23457")]),
+    ) as inst:
+        inst.set_field_blocking(1.234567, tolerance=1e-6)
 
 
 def test_set_field_blocking_finishes_on_mask_and_field(clock):
@@ -643,6 +707,7 @@ def test_set_field_blocking_non_fatal_error_only_logged(clock, caplog):
             HEATER_ON,
             (b"SETF 1", None),
             (b"ERST?", b"000,001,000"),
+            (b"SETF?", b"1"),
         ]
         + ramp_polls([(b"006", b"1.0")], errors=[b"000,001,000"]),
     ) as inst:

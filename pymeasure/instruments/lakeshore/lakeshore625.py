@@ -127,6 +127,14 @@ def _names(errors: Iterable[IntFlag]) -> str:
     return ", ".join(str(error.name) for error in errors)
 
 
+def _limits_validator(value, values):
+    """Validate ``(current, voltage, rate)`` for ``LIMIT``, each against its range in
+    ``values``; returns a tuple for the three-value command."""
+    if len(value) != 3:
+        raise ValueError(f"Expected (current, voltage, rate), got {value!r}")
+    return tuple(strict_range(v, list(r)) for v, r in zip(value, values))
+
+
 def heater_interlocked_range(value, values):
     """Validator for the field setpoint: ``values`` is ``None`` while the heater is not on."""
     if values is None:
@@ -142,11 +150,15 @@ class LakeShore625(IEEE4882Mixin, Instrument):
 
     :param adapter: PyVISA resource name or adapter instance.
     :param name: Instrument name.
-    :param field_limit: Largest absolute field setpoint (T) the driver accepts, a positive
-        number; setpoints in ``[-field_limit, field_limit]`` are allowed. Set it to your magnet's
-        rating; the default (6 T) is not a property of the supply.
+    :param field_limit: Largest absolute field setpoint the driver accepts, a positive number in
+        the supply's field units; setpoints in ``[-field_limit, field_limit]`` are allowed. Set
+        it to your magnet's rating; the default (6) is not a property of the supply.
     :param kwargs: Passed to :class:`~pymeasure.instruments.Instrument`. Serial settings
         (9600 baud, 7 data bits, odd parity, 1 stop bit) are applied only to ASRL resources.
+
+    All field values (:attr:`field`, :attr:`field_setpoint`, ``field_limit`` and the arguments
+    of :meth:`set_field_blocking`) are in the field units configured on the supply, tesla or
+    kilogauss; check them with :attr:`field_units`.
 
     .. code-block:: python
 
@@ -190,7 +202,16 @@ class LakeShore625(IEEE4882Mixin, Instrument):
     voltage = Instrument.measurement("RDGV?", """Measure the output voltage in V.""")
 
     field = Instrument.measurement(
-        "RDGF?", """Measure the output field (field constant times output current)."""
+        "RDGF?",
+        """Measure the output field in the configured field units (field constant times output
+        current).""",
+    )
+
+    field_units = Instrument.measurement(
+        "FLDS?",
+        """Get the field units and field constant as a tuple (``"T"`` or ``"kG"``, constant in
+        field units per A). Set them on the supply's front panel.""",
+        get_process_list=lambda v: ({0: "T", 1: "kG"}[int(v[0])], float(v[1])),
     )
 
     heater_parameters = Instrument.measurement(
@@ -234,10 +255,14 @@ class LakeShore625(IEEE4882Mixin, Instrument):
         check_set_errors=True,
     )
 
-    current_limit = Instrument.control(
+    limits = Instrument.control(
         "LIMIT?",
-        "LIMIT %g",
-        """Control the output current limit in A.""",
+        "LIMIT %g,%g,%g",
+        """Control the output limits as a tuple (current limit in A, compliance voltage limit
+        in V, ramp rate limit in A/s). All three values are set together.""",
+        validator=_limits_validator,
+        values=((0.0, 60.1), (0.1, 5.0), (0.0001, 99.999)),
+        get_process_list=tuple,
         check_set_errors=True,
     )
 
@@ -290,14 +315,15 @@ class LakeShore625(IEEE4882Mixin, Instrument):
 
     @heater_enabled.setter
     def heater_enabled(self, enabled):
-        self._heater_enabled = enabled
         if not enabled:
+            # Lock before writing: the error check after PSH 0 may raise.
             self._field_setpoint_values = None
+        self._heater_enabled = enabled
 
     @property
     def field_setpoint(self):
-        """Control the field setpoint in T. Every write first queries the heater (PSH?) and is
-        refused unless the heater is on."""
+        """Control the field setpoint in the configured field units. Every write first queries
+        the heater (PSH?) and is refused unless the heater is on."""
         return self._field_setpoint
 
     @field_setpoint.setter
@@ -363,22 +389,24 @@ class LakeShore625(IEEE4882Mixin, Instrument):
     def set_field_blocking(
         self, field, timeout_s=None, stall_s=30.0, min_poll=0.5, max_poll=10.0, tolerance=1e-3
     ):
-        """Ramp to ``field`` (T) and block until the ramp is done.
+        """Ramp to ``field`` and block until the ramp is done.
 
         The ramp is done when OPST? has ramp done and PSH stable set and the measured field is
-        within ``tolerance`` of the target. The polling interval is half the estimated time
+        within ``tolerance`` of the target. The target is the setpoint the supply accepted, read
+        back with SETF? after writing it. The polling interval is half the estimated time
         to the target, clamped to [``min_poll``, ``max_poll``]; ``min_poll`` is used while the
         ramp rate is unknown.
 
-        :param field: Target field in T.
+        :param field: Target field in the configured field units.
         :param timeout_s: Overall timeout in s, including waiting for a warming heater (None: no
             overall timeout; a warming heater then gets the :meth:`wait_for_heater` default).
         :param stall_s: Stop if the field has not moved by more than ``tolerance`` for this
-            long. A ramp slower than about ``tolerance / stall_s`` (2 mT/min with the defaults)
-            is therefore treated as stalled and stopped; raise ``stall_s`` for slow ramps.
+            long. A ramp slower than about ``tolerance / stall_s`` (0.002 field units per
+            minute with the defaults, i.e. 2 mT/min in tesla) is therefore treated as stalled
+            and stopped; raise ``stall_s`` for slow ramps.
         :param min_poll: Shortest polling interval in s.
         :param max_poll: Longest polling interval in s.
-        :param tolerance: Field tolerance in T.
+        :param tolerance: Field tolerance in the configured field units.
         :raises MagnetFaultError: On a fatal error before or during the ramp (no STOP sent).
         :raises TimeoutError: On a stall or timeout during the ramp (after sending STOP), or if
             the timeout expires before the ramp starts (nothing sent).
@@ -394,8 +422,9 @@ class LakeShore625(IEEE4882Mixin, Instrument):
             raise TimeoutError(
                 f"{self.name}: timeout of {timeout_s} s expired before the ramp started"
             )
-        log.info("%s: ramping field from %g T to %g T", self.name, start_field, field)
         self.field_setpoint = field
+        field = self._field_setpoint  # the setpoint as accepted (rounded) by the supply
+        log.info("%s: ramping field from %g to %g", self.name, start_field, field)
         ramp_start = time.perf_counter()
         last_t, last_b = ramp_start, start_field
         progress_t, progress_b = ramp_start, start_field
@@ -416,13 +445,13 @@ class LakeShore625(IEEE4882Mixin, Instrument):
                 self.stop_ramp()
                 raise TimeoutError(
                     f"{self.name}: field ramp timed out after {t - start:.1f} s "
-                    f"at {b} T (target {field} T)"
+                    f"at {b} (target {field})"
                 )
             if t - progress_t > stall_s:
                 self.stop_ramp()
                 raise TimeoutError(
-                    f"{self.name}: field ramp stalled at {b} T for "
-                    f"{t - progress_t:.1f} s (target {field} T)"
+                    f"{self.name}: field ramp stalled at {b} for "
+                    f"{t - progress_t:.1f} s (target {field})"
                 )
             rate = abs(b - last_b) / (t - last_t) if t > last_t else 0.0
             if rate > 0:
