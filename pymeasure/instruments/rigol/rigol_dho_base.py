@@ -612,7 +612,8 @@ class DHOBase(SCPIMixin, Instrument):
 
         all_samples = []
         if mode in ("MAX", "RAW"):
-            for start in range(1, n_total + 1, chunk_size):
+            start = 1
+            while start <= n_total:
                 stop = min(start + chunk_size - 1, n_total)
                 self.write(f":WAV:STAR {start}")
                 self.write(f":WAV:STOP {stop}")
@@ -623,9 +624,12 @@ class DHOBase(SCPIMixin, Instrument):
                 raw = self.read_bytes(n_data_bytes)
                 self.read_bytes(1)  # trailing terminator
                 chunk_samples = np.frombuffer(raw, dtype=np.dtype(f"<{dtype}"))
+                if len(chunk_samples) == 0:
+                    raise RuntimeError(
+                        f"Incomplete waveform transfer: received {start - 1} of {n_total} samples."
+                    )
                 all_samples.append(chunk_samples)
-                if len(chunk_samples) < (stop - start + 1):
-                    break
+                start += len(chunk_samples)
         else:
             self.write(":WAV:STAR 1")
             self.write(f":WAV:STOP {min(n_total, chunk_size)}")

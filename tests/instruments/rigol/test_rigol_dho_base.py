@@ -619,9 +619,35 @@ class TestWaveform:
             assert len(t) == n_total
             assert len(v) == n_total
 
-    def test_get_waveform_max_stops_when_short_chunk(self):
-        payload = b"\x80" * 100
-        ieee_block = b"#3100" + payload + b"\n"
+    def test_get_waveform_max_continues_after_short_chunk(self):
+        first_payload = b"\x80" * 100_000
+        first_block = b"#6100000" + first_payload + b"\n"
+        second_payload = b"\x81" * 200_000
+        second_block = b"#6200000" + second_payload + b"\n"
+        comm = [
+            (":TRIG:STAT?", "STOP"),
+            (":WAV:SOUR CHAN1", None),
+            (":WAV:MODE MAX", None),
+            (":WAV:FORM BYTE", None),
+            (":WAV:SOUR CHAN1", None),
+            (":WAV:PRE?", PREAMBLE),
+            (":ACQ:MDEP?", "300000"),
+            (":WAV:STAR 1", None),
+            (":WAV:STOP 250000", None),
+            (":WAV:DATA?", first_block),
+            (":WAV:STAR 100001", None),
+            (":WAV:STOP 300000", None),
+            (":WAV:DATA?", second_block),
+        ]
+        with expected_protocol(DHOBase, comm) as inst:
+            t, v = inst.get_waveform(channel=1, mode="MAX", fmt="BYTE")
+            assert len(t) == 300_000
+            assert len(v) == 300_000
+
+    def test_get_waveform_max_empty_chunk_raises(self):
+        first_payload = b"\x80" * 100
+        first_block = b"#3100" + first_payload + b"\n"
+        empty_block = b"#10\n"
         comm = [
             (":TRIG:STAT?", "STOP"),
             (":WAV:SOUR CHAN1", None),
@@ -632,12 +658,15 @@ class TestWaveform:
             (":ACQ:MDEP?", "500000"),
             (":WAV:STAR 1", None),
             (":WAV:STOP 250000", None),
-            (":WAV:DATA?", ieee_block),
+            (":WAV:DATA?", first_block),
+            (":WAV:STAR 101", None),
+            (":WAV:STOP 250100", None),
+            (":WAV:DATA?", empty_block),
         ]
-        with expected_protocol(DHOBase, comm) as inst:
-            t, v = inst.get_waveform(channel=1, mode="MAX", fmt="BYTE")
-            assert len(t) == 100
-            assert len(v) == 100
+        with expected_protocol(DHOBase, comm) as inst, pytest.raises(
+            RuntimeError, match="Incomplete waveform transfer"
+        ):
+            inst.get_waveform(channel=1, mode="MAX", fmt="BYTE")
 
     def test_get_waveform_ascii(self):
         csv = "0.1,0.2,0.3,0.4"

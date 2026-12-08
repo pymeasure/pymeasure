@@ -84,6 +84,7 @@ API reference
     :members:
     :show-inheritance:
     :inherited-members: Instrument, CommonBase
+    :exclude-members: WaveformPreamble
 
 .. autoclass:: RigolDHO914
     :members:
