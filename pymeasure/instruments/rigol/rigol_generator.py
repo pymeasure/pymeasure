@@ -148,13 +148,13 @@ class RigolGeneratorChannel(Channel):
 
     amplitude = Channel.control(
         ":SOUR{ch}:VOLT?",
-        ":SOUR{ch}:VOLT %f",
+        ":SOUR{ch}:VOLT %g",
         """Control the output amplitude depending on voltage unit selected.""",
     )
 
     phase = Channel.control(
         ":SOUR{ch}:PHAS?",
-        ":SOUR{ch}:PHAS %f",
+        ":SOUR{ch}:PHAS %g",
         """Control output phase in degrees (float between 0/-360 (device-
         dependent) and 360).""",
         validator=strict_range,
@@ -168,12 +168,13 @@ class RigolGeneratorChannel(Channel):
         """Control Channel waveform (SIN,SQU,RAMP,PULS,NOIS,ARB,HARM,DC etc.).""",
         validator=strict_discrete_set,
         values={"SIN", "SQU", "RAMP", "PULS", "NOIS", "ARB", "HARM", "DC"},
-        cast=str
+        cast=str,
+        dynamic=True,
     )
 
     offset = Channel.control(
         ":SOUR{ch}:VOLT:OFFS?",
-        ":SOUR{ch}:VOLT:OFFS %f",
+        ":SOUR{ch}:VOLT:OFFS %g",
         """Control offset (Volts).""",
     )
 
@@ -197,7 +198,7 @@ class RigolGeneratorChannel(Channel):
 
     psk_phase = Channel.control(
         ":SOUR{ch}:PSK:PHAS?",
-        ":SOUR{ch}:PSK:PHAS %f",
+        ":SOUR{ch}:PSK:PHAS %g",
         """Control Channel PSK phase (degrees).""",
         validator=strict_range,
         values=(0, 360),
@@ -254,15 +255,15 @@ class RigolGeneratorChannel(Channel):
 
     square_duty_cycle = Channel.control(
         ":SOUR{ch}:FUNC:SQU:DCYC?",
-        ":SOUR{ch}:FUNC:SQU:DCYC %f",
+        ":SOUR{ch}:FUNC:SQU:DCYC %g",
         """
-        Control the duty cycle of square out of the waveform generator. (float)
+        Control the duty cycle (%) of square out of the waveform generator. (float)
         """,
     )
 
     square_period = Channel.control(
         ":SOUR{ch}:FUNC:SQU:PER?",
-        ":SOUR{ch}:FUNC:SQU:PER %f",
+        ":SOUR{ch}:FUNC:SQU:PER %g",
         """
         Control the period of square waves (in seconds) out of the waveform generator.
         """,
@@ -282,7 +283,7 @@ class RigolGeneratorChannel(Channel):
 
     pulse_duty_cycle = Channel.control(
         ":SOUR{ch}:FUNC:PULS:DCYC?",
-        ":SOUR{ch}:FUNC:PULS:DCYC %f",
+        ":SOUR{ch}:FUNC:PULS:DCYC %g",
         """
         Control the duty cycle of pulses out of the waveform generator. (float)
         """,
@@ -290,7 +291,7 @@ class RigolGeneratorChannel(Channel):
 
     duty_cycle = Channel.control(
         ":SOUR{ch}:FUNC:PULS:DCYC?",
-        ":SOUR{ch}:FUNC:PULS:DCYC %f",
+        ":SOUR{ch}:FUNC:PULS:DCYC %g",
         """
         Control the duty cycle of pulses out of the waveform generator. (float)
         .. deprecated :: 0.17.0
@@ -300,7 +301,7 @@ class RigolGeneratorChannel(Channel):
 
     pulse_width = Channel.control(
         ":SOUR{ch}:FUNC:PULS:WIDT?",
-        ":SOUR{ch}:FUNC:PULS:WIDT %f",
+        ":SOUR{ch}:FUNC:PULS:WIDT %g",
         """
         Control the pulse width of pulses (in seconds) out of the waveform generator.
         """,

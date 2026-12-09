@@ -34,7 +34,7 @@ from .rigol_generator import (
 class VoltageChannel(RigolGeneratorChannel):
     """Represents a voltage channel of the DG800 signal generator."""
 
-    #FIXME: DG800/900 offers a plethora of values for FUNCtion. Newer generators
+    # DG800/900 offers a plethora of values for FUNCtion. Newer generators
     # only offer basic patterns here and put the more exotic ones into a
     # separate call like FUNCtion:ADVance:ARB.
     # For now only a small extension of the many DG800 functions beyond the basic ones.

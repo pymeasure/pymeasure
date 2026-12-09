@@ -47,9 +47,24 @@ def test_output_enabled(rigoldg800: DG800):
     print(f"Output enabled: {response}")
 
 
+def test_50ohms(rigoldg800: DG800):
+    rigoldg800.channel_2.load = 50
+    assert rigoldg800.channel_2.load == pytest.approx(50)
+
+
+def test_highZ(rigoldg800: DG800):
+    rigoldg800.channel_1.load = "INF"
+    assert rigoldg800.channel_1.load == pytest.approx(9.9e37)
+
+
 def test_frequency(rigoldg800: DG800):
     rigoldg800.channel_1.frequency = 678.3
     assert rigoldg800.channel_1.frequency == pytest.approx(678.3)
+
+
+def test_function(rigoldg800: DG800):
+    rigoldg800.channel_1.function = "STAIRUP"
+    assert rigoldg800.channel_1.function == "STAIRUP"
 
 
 def test_wait_for_opc(rigoldg800: DG800):
