@@ -44,7 +44,11 @@ from pymeasure.instruments import (
     InstrumentProperty,
     SCPIMixin,
 )
-from pymeasure.instruments.validators import strict_discrete_case_insensitive_set, strict_range
+from pymeasure.instruments.validators import (
+    strict_discrete_case_insensitive_set,
+    strict_discrete_set,
+    strict_range,
+)
 
 log = logging.getLogger(__name__)
 log.addHandler(logging.NullHandler())
@@ -122,25 +126,13 @@ def _strict_bool(value: Any, values: Any = None) -> bool:
     """Accept actual booleans only."""
     if not isinstance(value, bool):
         raise TypeError(f"Expected True or False, got {value!r}.")
-    return bool(strict_discrete_case_insensitive_set(value, (False, True)))
+    return value
 
 
-def _strict_mode(value: Any, values: Any = None) -> str:
-    """Validate a voltage or current source mode and return its SCPI spelling."""
-    return strict_discrete_case_insensitive_set(value, ("VOLT", "CURR"))
-
-
-def _strict_off_mode(value: Any, values: Any = None) -> str:
-    """Validate an output-off mode and return its SCPI spelling."""
-    return strict_discrete_case_insensitive_set(value, ("ZERO", "HIZ", "NORM"))
-
-
-def _strict_range(value: Any, values: tuple[float, ...]) -> float:
+def _validate_discrete_range(value: Any, values: tuple[float, ...]) -> float:
     """Accept one of the documented B2910BL measurement or source ranges."""
     number = _finite_range(value, (min(values), max(values)))
-    if number not in values:
-        raise ValueError(f"Range {number:g} is not one of {values!r}.")
-    return number
+    return strict_discrete_set(number, values)
 
 
 def _parse_float(value: Any) -> float:
@@ -211,7 +203,7 @@ def _range_selection(value: Any, ranges: tuple[float, ...]) -> float | None:
     """Validate an AUTO request or one documented numeric range."""
     if isinstance(value, str) and value.strip().upper() == "AUTO":
         return None
-    return _strict_range(value, ranges)
+    return _validate_discrete_range(value, ranges)
 
 
 def _validate_envelope(voltage: float, current: float) -> None:
@@ -359,7 +351,8 @@ class B2910BLChannel(Channel):
         ":SOURce{ch}:FUNCtion:MODE?",
         ":SOURce{ch}:FUNCtion:MODE %s",
         """Control the source mode (VOLT or CURR).""",
-        validator=_strict_mode,
+        validator=strict_discrete_case_insensitive_set,
+        values=("VOLT", "CURR"),
         cast=str,
         get_process=_parse_mode,
         check_set_errors=True,
@@ -432,7 +425,7 @@ class B2910BLChannel(Channel):
         ":SOURce{ch}:VOLTage:RANGe?",
         ":SOURce{ch}:VOLTage:RANGe %g",
         """Control the source voltage range in Volts (0.2, 2, 20, or 200).""",
-        validator=_strict_range,
+        validator=_validate_discrete_range,
         values=SOURCE_VOLTAGE_RANGE_VALUES,
         cast=float,
         get_process=_parse_float,
@@ -444,7 +437,7 @@ class B2910BLChannel(Channel):
         ":SOURce{ch}:CURRent:RANGe?",
         ":SOURce{ch}:CURRent:RANGe %g",
         """Control the source current range in Amperes (10 nA through 1.5 A).""",
-        validator=_strict_range,
+        validator=_validate_discrete_range,
         values=SOURCE_CURRENT_RANGE_VALUES,
         cast=float,
         get_process=_parse_float,
@@ -484,7 +477,7 @@ class B2910BLChannel(Channel):
         ":SENSe{ch}:VOLTage:DC:RANGe?",
         ":SENSe{ch}:VOLTage:DC:RANGe %g",
         """Control the voltage measurement range in Volts (0.2, 2, 20, or 200).""",
-        validator=_strict_range,
+        validator=_validate_discrete_range,
         values=VOLTAGE_RANGE_VALUES,
         cast=float,
         get_process=_parse_float,
@@ -496,7 +489,7 @@ class B2910BLChannel(Channel):
         ":SENSe{ch}:CURRent:DC:RANGe?",
         ":SENSe{ch}:CURRent:DC:RANGe %g",
         """Control the current measurement range in Amperes (10 nA through 1.5 A).""",
-        validator=_strict_range,
+        validator=_validate_discrete_range,
         values=CURRENT_RANGE_VALUES,
         cast=float,
         get_process=_parse_float,
@@ -622,7 +615,8 @@ class B2910BLChannel(Channel):
         ":OUTPut{ch}:OFF:MODE?",
         ":OUTPut{ch}:OFF:MODE %s",
         """Control the source condition after output off (ZERO, HIZ, or NORM).""",
-        validator=_strict_off_mode,
+        validator=strict_discrete_case_insensitive_set,
+        values=("ZERO", "HIZ", "NORM"),
         cast=str,
         get_process=_parse_off_mode,
         check_set_errors=True,
@@ -661,10 +655,19 @@ class B2910BLChannel(Channel):
         self.check_get_errors()
         return reading
 
-    def write(self, command: str, **kwargs) -> None:
-        """Check high-voltage changes before forwarding a channel command."""
+    def write(self, command: str, **kwargs: Any) -> None:
+        """Check the interlock when needed and send one SCPI command to the channel.
+
+        :param command: A single command without semicolons or line terminators.
+        :param kwargs: Arguments forwarded to the parent instrument's write method.
+        :raises ValueError: If the command contains a message separator or terminator.
+        """
         rendered = self.insert_id(command)
-        header, _, parameter = rendered.strip().partition(" ")
+        if any(separator in rendered for separator in ";\r\n"):
+            raise ValueError("Send a single SCPI command per channel write.")
+        fields = rendered.split(maxsplit=1)
+        header = fields[0] if fields else ""
+        parameter = fields[1] if len(fields) == 2 else ""
         guard_kind = _guarded_header_kind(header)
         normalized_parameter = parameter.strip().upper()
 
@@ -1099,9 +1102,75 @@ class B2910BLChannel(Channel):
 
 
 class KeysightB2910BL(SCPIMixin, Instrument):
-    """Interface for the single-channel Keysight B2910BL precision SMU."""
+    """Control the single-channel Keysight B2910BL precision source-measure unit.
 
-    ch1 = Instrument.ChannelCreator(B2910BLChannel, 1)
+    The driver exposes channel 1 as :attr:`ch1`. Construction issues no SCPI
+    commands. Close the adapter when finished.
+
+    Use :meth:`.B2910BLChannel.configure_voltage` or
+    :meth:`.B2910BLChannel.configure_current` to set up a fixed DC source, paired
+    voltage and current sensing, and a shared NPLC integration time. Configuration
+    verifies that output is off, aborts pending activity, and enables source
+    autorange before applying the requested target. Enable the output explicitly
+    when ready to source::
+
+        from pymeasure.instruments.keysight import KeysightB2910BL
+
+        smu = KeysightB2910BL("TCPIP0::192.0.2.10::inst0::INSTR")
+        try:
+            smu.ch1.configure_voltage(1.0, current_limit=0.01)
+            smu.ch1.output_enabled = True
+            reading = smu.ch1.read_point()
+            print(reading.voltage_V, reading.current_A, reading.compliance)
+        finally:
+            try:
+                smu.ch1.output_enabled = False
+            finally:
+                smu.adapter.close()
+
+    The setup and sweep methods accept NPLC from 0.01 to 100 power-line cycles.
+    The channel's ``nplc`` property uses the native limits for the current
+    line frequency. Setting it first disables automatic aperture and NPLC.
+    The source and sense voltage ranges are 0.2, 2, 20, and 200 V.
+    The source and sense current ranges are 10 nA, 100 nA, 1 µA, 10 µA, 100 µA,
+    1 mA, 10 mA, 100 mA, 1 A, and 1.5 A.
+
+    The DC output envelope allows up to 1.515 A through 21 V and up to 0.105 A
+    above 21 V through 210 V, using magnitudes. The driver checks the reported
+    interlock before permitting guarded channel operations above 42 V, including
+    voltage compliance in current-source mode. Use one command per channel write.
+    The reported output and interlock flags describe instrument state.
+
+    :meth:`.B2910BLChannel.read_point` returns paired voltage, current, programmed
+    source level, and compliance. The programmed source level comes from the
+    instrument's source data. Compliance comes from the active source function's
+    protection query. Invalid or missing readings raise an exception. An
+    instrument overflow sentinel raises :exc:`OverflowError`. Direct voltage and
+    current properties perform native one-shot DC measurements. Output-off relay
+    behavior depends on the configured output-off mode. Native READ and INIT
+    can enable output when the instrument's automatic output-on is active.
+
+    :meth:`.B2910BLChannel.sweep_voltage` and :meth:`.B2910BLChannel.sweep_current`
+    apply setpoints from the host in input order and return the setpoints with
+    paired readings. Each sweep accepts up to 100,000 points and can wait for
+    a caller-specified settling time at each point. If the instrument turns
+    its output off, the sweep stops.
+    Each sweep requests output off in cleanup and verifies the reported output
+    flag. A communication failure during verification leaves the output state
+    unknown.
+
+    The command and range definitions follow the Keysight
+    `B2900B/BL SCPI Command Reference, Edition 2
+    <https://www.keysight.com/pr/en/assets/9921-01285/programming-guides/
+    B2900B-BL-Series-Precision-Source-Measure-Unit-SCPI-Command-Reference.pdf>`_.
+    The initial property commands reuse MIT-licensed code by Sander971 from
+    `PyMeasure PR #1254 <https://github.com/pymeasure/pymeasure/pull/1254>`_,
+    revision ``c639b61f0deeaa52055bb5ffa665167ccaec025f``.
+
+    :param adapter: An adapter, VISA resource name, or GPIB address.
+    :param name: Instrument display name.
+    :param kwargs: Arguments forwarded to :class:`~pymeasure.instruments.Instrument`.
+    """
 
     def __init__(
         self,
@@ -1109,13 +1178,9 @@ class KeysightB2910BL(SCPIMixin, Instrument):
         name: str = "Keysight B2910BL",
         **kwargs: Any,
     ) -> None:
-        """Create the channel interface without issuing commands to the instrument.
-
-        :param adapter: An adapter, VISA resource name, or GPIB address.
-        :param name: Instrument display name.
-        :param kwargs: Arguments forwarded to :class:`~pymeasure.instruments.Instrument`.
-        """
         super().__init__(adapter, name, **kwargs)
+
+    ch1 = Instrument.ChannelCreator(B2910BLChannel, 1)
 
     def check_errors(self) -> list[list[float | str]]:
         """Drain and strictly parse the SCPI error queue.

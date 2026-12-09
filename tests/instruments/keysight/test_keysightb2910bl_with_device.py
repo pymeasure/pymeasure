@@ -22,21 +22,28 @@
 # THE SOFTWARE.
 #
 
-from pymeasure.instruments.keysight.keysightb2910bl import KeysightB2910BL
+import pytest
+
+from pymeasure.instruments.keysight import KeysightB2910BL
 
 
-def test_connected_device_has_exact_b2910bl_identity(connected_device_address):
-    """Check the exact model ID before any device modification."""
+@pytest.fixture(scope="module")
+def b2910bl(connected_device_address):
+    """Open one connection for the device tests."""
     instrument = KeysightB2910BL(connected_device_address)
+    try:
+        yield instrument
+    finally:
+        instrument.adapter.close()
+
+
+def test_connected_device_has_exact_b2910bl_identity(b2910bl):
     verified_model = False
     try:
-        fields = [field.strip() for field in instrument.id.split(",")]
-        assert len(fields) >= 2
-        assert fields[1] == "B2910BL"
+        model_fields = b2910bl.id.split(",")
+        assert len(model_fields) >= 2
+        assert model_fields[1].strip() == "B2910BL"
         verified_model = True
     finally:
-        try:
-            if verified_model:
-                instrument.ch1.output_enabled = False
-        finally:
-            instrument.adapter.close()
+        if verified_model:
+            b2910bl.ch1.output_enabled = False

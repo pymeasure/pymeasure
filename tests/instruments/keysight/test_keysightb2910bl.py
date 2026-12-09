@@ -933,6 +933,38 @@ def test_unknown_or_malformed_headers_forward_unchanged(command):
         instrument.ch1.write(command)
 
 
+@pytest.mark.parametrize(
+    ("command", "queries"),
+    [
+        (":SOUR:VOLT\t100", ()),
+        ("OUTP:STAT\t  ON", _ACTIVE_VOLTAGE_QUERIES),
+    ],
+)
+@pytest.mark.parametrize("interlock_open", [True, False], ids=["open", "closed"])
+def test_tab_separated_channel_writes_check_the_interlock(command, queries, interlock_open):
+    protocol = []
+    for query, response in queries:
+        add_checked_query(protocol, query, response)
+    add_interlock_query(protocol, "1" if interlock_open else "0")
+    if not interlock_open:
+        protocol.append((command, None))
+
+    with expected_protocol(KeysightB2910BL, protocol) as instrument:
+        if interlock_open:
+            with pytest.raises(RuntimeError, match="interlock reports open"):
+                instrument.ch1.write(command)
+        else:
+            instrument.ch1.write(command)
+
+
+@pytest.mark.parametrize("separator", [";", "\r", "\n", "\r\n"])
+def test_channel_write_rejects_multiple_commands_before_io(separator):
+    with expected_protocol(KeysightB2910BL, []) as instrument, pytest.raises(
+        ValueError, match="single SCPI command"
+    ):
+        instrument.ch1.write(f"*CLS{separator}:OUTPut1 ON")
+
+
 @pytest.mark.parametrize("voltage,current", [(21.0, 1.515), (210.0, 0.105), (-210.0, 0.105)])
 def test_b2910bl_envelope_boundary_is_accepted(voltage, current):
     with expected_protocol(KeysightB2910BL, []) as instrument:
