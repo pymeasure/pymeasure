@@ -62,9 +62,15 @@ def instrument(connected_device_address):
     inst = PulseLinkRemoteControl(connected_device_address)
     settings = {name: getattr(inst, name) for name in RESTORED_SETTINGS}
     yield inst
+    running = settings.pop("measurement_running")
     inst.measurement_running = True
-    for name, value in settings.items():
-        assert set_and_read(inst, name, value, timeout=20) == value, f"could not restore {name}"
+    try:
+        for name, value in settings.items():
+            assert set_and_read(inst, name, value, timeout=20) == value, \
+                f"could not restore {name}"
+    finally:
+        assert set_and_read(inst, "measurement_running", running) is running, \
+            "could not restore measurement_running"
 
 
 def set_and_read(instrument, name, value, timeout=5):
