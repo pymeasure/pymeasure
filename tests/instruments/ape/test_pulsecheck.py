@@ -30,6 +30,31 @@ from pymeasure.instruments.ape import pulsecheck as pulsecheck_module
 from pymeasure.test import expected_protocol
 
 
+class FakeClock:
+    """Stand in for `time.monotonic` and `time.sleep`, so that time only passes in sleep()."""
+
+    def __init__(self):
+        self.now = 0.0
+        self.sleeps = []
+        #: how much later than requested sleep() returns
+        self.overshoot = 0.0
+
+    def monotonic(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.sleeps.append(seconds)
+        self.now += seconds + self.overshoot
+
+
+@pytest.fixture(autouse=True)
+def clock(monkeypatch):
+    clock = FakeClock()
+    monkeypatch.setattr(pulsecheck_module.time, "monotonic", clock.monotonic)
+    monkeypatch.setattr(pulsecheck_module.time, "sleep", clock.sleep)
+    return clock
+
+
 def test_baud_rate_can_be_overridden():
     """The default must not clash with a baud rate passed by the user."""
     with expected_protocol(
@@ -184,8 +209,7 @@ def test_acf():
         assert delay[-1] == pytest.approx(2.5e-12)
 
 
-def test_set_alpha_reaches_target_immediately(monkeypatch):
-    monkeypatch.setattr(pulsecheck_module.time, "sleep", lambda seconds: None)
+def test_set_alpha_reaches_target_immediately():
     with expected_protocol(
         PulseCheck,
         [
@@ -197,9 +221,8 @@ def test_set_alpha_reaches_target_immediately(monkeypatch):
         inst.set_alpha(100)
 
 
-def test_set_alpha_retries_after_getting_stuck(monkeypatch):
+def test_set_alpha_retries_after_getting_stuck():
     """Verify that a stuck first attempt is retried and can still succeed."""
-    monkeypatch.setattr(pulsecheck_module.time, "sleep", lambda seconds: None)
     with expected_protocol(
         PulseCheck,
         [
@@ -216,9 +239,8 @@ def test_set_alpha_retries_after_getting_stuck(monkeypatch):
         inst.set_alpha(100)
 
 
-def test_set_alpha_raises_timeout_error_when_stuck(monkeypatch):
+def test_set_alpha_raises_timeout_error_when_stuck():
     """Verify that a persistently stuck position raises instead of recursing forever."""
-    monkeypatch.setattr(pulsecheck_module.time, "sleep", lambda seconds: None)
     with expected_protocol(
         PulseCheck,
         [
@@ -237,57 +259,60 @@ def test_set_alpha_rejects_negative_retries():
         inst.set_alpha(100, retries=-1)
 
 
-def test_set_alpha_raises_timeout_error_when_deadline_passes(monkeypatch):
+def test_set_alpha_raises_timeout_error_when_deadline_passes():
     """Verify that a position which keeps moving without arriving does not loop forever."""
-    monkeypatch.setattr(pulsecheck_module.time, "sleep", lambda seconds: None)
-    # deadline = 60; tripped right after the settling wait. The 0s are read by write().
-    clock = iter([0, 0, 10, 0, 0, 100])
-    monkeypatch.setattr(pulsecheck_module.time, "monotonic", lambda: next(clock))
     with expected_protocol(
         PulseCheck,
         [
             ("GPM", struct.pack(">H", 90)),  # tune(): current position
             ("TU10", None),
-            ("GPM", struct.pack(">H", 90)),  # current, after the initial 1 s wait
+            ("GPM", struct.pack(">H", 90)),  # current, after the initial 1 s wait (t = 1.3 s)
         ],
     ) as inst, pytest.raises(TimeoutError, match="timed out"):
-        inst.set_alpha(100)
+        inst.set_alpha(100, timeout=1)
 
 
-def test_set_alpha_raises_when_target_reached_after_timeout(monkeypatch):
+def test_set_alpha_raises_when_target_reached_after_timeout():
     """Reaching the target after the deadline must report a timeout, not success."""
-    monkeypatch.setattr(pulsecheck_module.time, "sleep", lambda seconds: None)
-    # deadline = 60; only the success check at 100 is past it. The 0s are read by write().
-    clock = iter([0, 0, 10, 0, 0, 20, 100])
-    monkeypatch.setattr(pulsecheck_module.time, "monotonic", lambda: next(clock))
     with expected_protocol(
         PulseCheck,
         [
             ("GPM", struct.pack(">H", 90)),  # tune(): current position
             ("TU10", None),
-            ("GPM", struct.pack(">H", 100)),  # settled on the target, but past the deadline
+            ("GPM", struct.pack(">H", 95)),  # current, after the initial 1 s wait (t = 1.3 s)
+            ("GPM", struct.pack(">H", 97)),  # still moving
+            ("GPM", struct.pack(">H", 100)),  # on the target, but past the deadline (t = 2.1 s)
         ],
     ) as inst, pytest.raises(TimeoutError, match="timed out"):
-        inst.set_alpha(100)
+        inst.set_alpha(100, timeout=2)
 
 
-def test_write_waits_for_the_write_interval(monkeypatch):
-    sleeps = []
-    monkeypatch.setattr(pulsecheck_module.time, "sleep", sleeps.append)
-    clock = iter([100, 100.1, 105])
-    monkeypatch.setattr(pulsecheck_module.time, "monotonic", lambda: next(clock))
+def test_write_waits_for_the_write_interval(clock):
     with expected_protocol(
         PulseCheck,
         [("GN500", None), ("A8", None), ("F3", None)],
     ) as inst:
         inst.gain = 500
+        clock.now += 0.1
         inst.averages = 8
+        clock.now += 5
         inst.filter = "high"
-    assert sleeps == [pytest.approx(0.2)]
+    assert clock.sleeps == [pytest.approx(0.2)]
 
 
-def test_set_and_read_repeats_a_lost_setting(monkeypatch):
-    monkeypatch.setattr(pulsecheck_module.time, "sleep", lambda seconds: None)
+def test_write_interval_starts_after_a_late_write(clock):
+    clock.overshoot = 0.2
+    with expected_protocol(
+        PulseCheck,
+        [("GN500", None), ("A8", None), ("F3", None)],
+    ) as inst:
+        inst.gain = 500
+        inst.averages = 8  # sent 0.2 s late
+        inst.filter = "high"
+    assert clock.sleeps == [pytest.approx(0.3), pytest.approx(0.3)]
+
+
+def test_set_and_read_repeats_a_lost_setting():
     with expected_protocol(
         PulseCheck,
         [
@@ -300,16 +325,12 @@ def test_set_and_read_repeats_a_lost_setting(monkeypatch):
         assert inst.set_and_read("gain", 500) == 500
 
 
-def test_set_and_read_gives_up_after_timeout(monkeypatch):
-    monkeypatch.setattr(pulsecheck_module.time, "sleep", lambda seconds: None)
-    # deadline = 10; the other values are read by write()
-    clock = iter([0, 0, 0, 20])
-    monkeypatch.setattr(pulsecheck_module.time, "monotonic", lambda: next(clock))
+def test_set_and_read_gives_up_after_timeout():
     with expected_protocol(
         PulseCheck,
         [("GN500", None), ("GG", struct.pack(">H", 250))],
     ) as inst:
-        assert inst.set_and_read("gain", 500) == 250
+        assert inst.set_and_read("gain", 500, timeout=0.1) == 250
 
 
 def test_tune():

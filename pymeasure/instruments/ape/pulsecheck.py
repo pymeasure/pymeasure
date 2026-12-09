@@ -95,12 +95,12 @@ class PulseCheck(Instrument):
 
         :param command: command string, e.g. ``"GG"`` or ``"F2"``.
         """
-        now = time.monotonic()
-        if now < self._next_write:
-            time.sleep(self._next_write - now)
-        self._next_write = max(now, self._next_write) + self.WRITE_INTERVAL
+        wait = self._next_write - time.monotonic()
+        if wait > 0:
+            time.sleep(wait)
         self._last_command = command
         super().write(command)
+        self._next_write = time.monotonic() + self.WRITE_INTERVAL
 
     def read(self) -> str:
         """Read the raw binary reply belonging to the most recently written command."""

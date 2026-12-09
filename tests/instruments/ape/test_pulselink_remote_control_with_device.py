@@ -51,8 +51,10 @@ from pymeasure.instruments.ape.pulselink_remote_control import (
 )
 
 #: Settings the tests below write, and which are restored when they are done.
-RESTORED_SETTINGS = ("measurement_running", "autogain_enabled", "averages", "resolution",
-                     "fit_type", "filter_enabled", "gain", "sensitivity")
+#: `measurement_running` comes last, since the software applies a new `sensitivity` only while
+#: the measurement is running.
+RESTORED_SETTINGS = ("autogain_enabled", "averages", "resolution", "fit_type",
+                     "filter_enabled", "gain", "sensitivity", "measurement_running")
 
 
 @pytest.fixture(scope="module")
@@ -60,6 +62,7 @@ def instrument(connected_device_address):
     inst = PulseLinkRemoteControl(connected_device_address)
     settings = {name: getattr(inst, name) for name in RESTORED_SETTINGS}
     yield inst
+    inst.measurement_running = True
     for name, value in settings.items():
         assert set_and_read(inst, name, value, timeout=20) == value, f"could not restore {name}"
 
