@@ -36,12 +36,12 @@ class VoltageChannel(RigolGeneratorChannel):
 
     output_enabled_values = {True: "1", False: "0"}
 
-    load_values = [["INF", "MIN", "MAX", "DEF"], [1, 10000]]
+    # Infinity is deprecated: use the short SCPI names
+    load_values = [["INF", "Infinity", "MIN", "MAX", "DEF"], [1, 10000]]
 
     frequency_values = (1e-6, 500e6)
 
     phase_values = (-360, 360)
-
 
     psk_port = Channel.control(
         ":SOUR{ch}:PSK:PORT?",

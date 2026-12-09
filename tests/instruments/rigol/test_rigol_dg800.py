@@ -127,7 +127,7 @@ def test_channel_1_sync_polarity():
 def test_channel_1_frequency():
     with expected_protocol(
             DG800,
-            [(b':SOUR1:FREQ 384.4', None),
+            [(b':SOUR1:FREQ 384.400000', None),
              (b':SOUR1:FREQ?', b'11000')],
     ) as inst:
         inst.channel_1.frequency = 384.4
@@ -137,7 +137,7 @@ def test_channel_1_frequency():
 def test_channel_1_amplitude():
     with expected_protocol(
             DG800,
-            [(b':SOUR1:VOLT 3.3', None),
+            [(b':SOUR1:VOLT 3.300000', None),
              (b':SOUR1:VOLT?', b'1.8')],
     ) as inst:
         inst.channel_1.amplitude = 3.3
@@ -147,7 +147,7 @@ def test_channel_1_amplitude():
 def test_channel_1_phase():
     with expected_protocol(
             DG800,
-            [(b':SOUR1:PHAS 45', None),
+            [(b':SOUR1:PHAS 45.000000', None),
              (b':SOUR1:PHAS?', b'120')],
     ) as inst:
         inst.channel_1.phase = 45
@@ -167,7 +167,7 @@ def test_channel_1_function():
 def test_channel_1_offset():
     with expected_protocol(
             DG800,
-            [(b':SOUR1:VOLT:OFFS 1.2', None),
+            [(b':SOUR1:VOLT:OFFS 1.200000', None),
              (b':SOUR1:VOLT:OFFS?', b'0.5000')],
     ) as inst:
         inst.channel_1.offset = 1.2
@@ -197,7 +197,7 @@ def test_channel_1_psk_state():
 def test_channel_1_psk_phase():
     with expected_protocol(
             DG800,
-            [(b':SOUR1:PSK:PHAS 23.4', None),
+            [(b':SOUR1:PSK:PHAS 23.400000', None),
              (b':SOUR1:PSK:PHAS?', b'22.5000')],
     ) as inst:
         inst.channel_1.psk_phase = 23.4
@@ -265,7 +265,7 @@ def test_channel_1_square_setter():
 def test_channel_1_square_duty_cycle():
     with expected_protocol(
             DG800,
-            [(b':SOUR1:FUNC:SQU:DCYC 45', None),
+            [(b':SOUR1:FUNC:SQU:DCYC 45.000000', None),
              (b':SOUR1:FUNC:SQU:DCYC?', b'75.0')],
     ) as inst:
         inst.channel_1.square_duty_cycle = 45.0
@@ -275,7 +275,7 @@ def test_channel_1_square_duty_cycle():
 def test_channel_1_square_period():
     with expected_protocol(
             DG800,
-            [(b':SOUR1:FUNC:SQU:PER 0.02', None),
+            [(b':SOUR1:FUNC:SQU:PER 0.020000', None),
              (b':SOUR1:FUNC:SQU:PER?', b'0.008')],
     ) as inst:
         inst.channel_1.square_period = 0.02
@@ -293,7 +293,7 @@ def test_channel_1_pulse_setter():
 def test_channel_1_pulse_duty_cycle_setter():
     with expected_protocol(
             DG800,
-            [(b':SOUR1:FUNC:PULS:DCYC 0.1', None)],
+            [(b':SOUR1:FUNC:PULS:DCYC 0.100000', None)],
     ) as inst:
         inst.channel_1.pulse_duty_cycle = 0.1
 
@@ -315,7 +315,7 @@ def test_channel_1_pulse_duty_cycle_getter(comm_pairs, value):
 def test_channel_1_pulse_width_setter():
     with expected_protocol(
             DG800,
-            [(b':SOUR1:FUNC:PULS:WIDT 0.0001', None)],
+            [(b':SOUR1:FUNC:PULS:WIDT 0.000100', None)],
     ) as inst:
         inst.channel_1.pulse_width = 0.0001
 
@@ -371,7 +371,7 @@ def test_channel_1_shape_deprecated():
 def test_channel_1_pulse_duty_cycle_setter_deprecated():
     with expected_protocol(
             DG800,
-            [(b':SOUR1:FUNC:PULS:DCYC 0.1', None)],
+            [(b':SOUR1:FUNC:PULS:DCYC 0.100000', None)],
     ) as inst:
         inst.channel_1.duty_cycle = 0.1
 
