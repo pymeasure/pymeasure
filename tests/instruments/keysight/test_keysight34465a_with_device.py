@@ -22,14 +22,22 @@
 # THE SOFTWARE.
 #
 
+import pytest
+
 from pymeasure.instruments.keysight import Keysight34465A
 
 
-def test_connected_device_identification_and_single_read(connected_device_address):
-    instrument = Keysight34465A(connected_device_address)
+@pytest.fixture(scope="module")
+def instrument(connected_device_address):
+    """Open a Keysight 34465A connection for this module's hardware tests."""
+    dmm = Keysight34465A(connected_device_address)
     try:
-        assert "34465A" in instrument.id
-        instrument.configure("DCV")
-        assert isinstance(instrument.measure(), float)
+        yield dmm
     finally:
-        instrument.adapter.close()
+        dmm.adapter.close()
+
+
+def test_connected_device_identification_and_single_read(instrument):
+    assert "34465A" in instrument.id
+    instrument.configure("DCV")
+    assert isinstance(instrument.measure(), float)

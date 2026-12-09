@@ -26,7 +26,6 @@ import pytest
 
 from pymeasure.adapters.protocol import ProtocolAdapter
 from pymeasure.instruments.keysight import Keysight34465A
-from pymeasure.instruments.keysight.keysight34465a import MeasurementError
 from pymeasure.test import expected_protocol
 
 # SCPI choices below follow the manufacturer-authored Keysight Truevolt Series Operating and
@@ -43,7 +42,7 @@ def _checked_writes(*commands):
 @pytest.mark.parametrize(
     ("function", "range_", "command"),
     [
-        ("DCV", 10.0, "CONF:VOLT:DC 10"),
+        ("dcv", 10.0, "CONF:VOLT:DC 10"),
         ("DCI", 10.0, "CONF:CURR:DC 10"),
         ("RES", 1000.0, "CONF:RES 1000"),
         ("FRES", 100.0, "CONF:FRES 100"),
@@ -128,11 +127,13 @@ def test_four_wire_autozero_uses_two_wire_scpi_command():
         [
             ("CONF:FRES", None),
             _NO_ERROR,
+            ("FRES:NPLC 1", None),
+            _NO_ERROR,
             ("RES:ZERO:AUTO 1", None),
             _NO_ERROR,
         ],
     ) as instrument:
-        instrument.configure("FRES", autozero_enabled=True)
+        instrument.configure("FRES", nplc=1.0, autozero_enabled=True)
 
 
 def test_configure_can_enable_autozero_with_fast_nplc():
@@ -425,31 +426,60 @@ def test_fetch_uses_ascii_and_does_not_retrigger():
         assert instrument.fetch() == [1.0, -2.0]
 
 
-@pytest.mark.parametrize("response", ["", "1.0,not-a-number"])
+@pytest.mark.parametrize("response", ["", "  ", "1.0,not-a-number", "1.0,", "NaN", "INF"])
 def test_fetch_rejects_empty_or_malformed_reply(response):
-    with expected_protocol(
-        Keysight34465A, [("FORM:DATA ASC", None), _NO_ERROR, ("FETC?", response), _NO_ERROR]
-    ) as instrument, pytest.raises(MeasurementError):
+    with (
+        expected_protocol(
+            Keysight34465A, [("FORM:DATA ASC", None), _NO_ERROR, ("FETC?", response), _NO_ERROR]
+        ) as instrument,
+        pytest.raises(ConnectionError),
+    ):
         instrument.fetch()
 
 
 def test_acquire_rejects_partial_result():
-    with expected_protocol(
-        Keysight34465A,
-        [
-            *_checked_writes(
-                "ABOR", "TRIG:SOUR IMM", "SAMP:COUN 3", "TRIG:COUN 1", "TRIG:DEL:AUTO ON", "INIT"
-            ),
-            ("FORM:DATA ASC", None),
-            _NO_ERROR,
-            ("FETC?", "1,2"),
-            _NO_ERROR,
-        ],
-    ) as instrument, pytest.raises(MeasurementError, match="expected 3"):
+    with (
+        expected_protocol(
+            Keysight34465A,
+            [
+                *_checked_writes(
+                    "ABOR",
+                    "TRIG:SOUR IMM",
+                    "SAMP:COUN 3",
+                    "TRIG:COUN 1",
+                    "TRIG:DEL:AUTO ON",
+                    "INIT",
+                ),
+                ("FORM:DATA ASC", None),
+                _NO_ERROR,
+                ("FETC?", "1,2"),
+                _NO_ERROR,
+            ],
+        ) as instrument,
+        pytest.raises(ConnectionError, match="expected 3"),
+    ):
         instrument.acquire(3)
 
 
-def test_adapter_read_error_propagates():
+def test_fetch_raises_reported_scpi_error():
+    with (
+        expected_protocol(
+            Keysight34465A,
+            [
+                ("FORM:DATA ASC", None),
+                _NO_ERROR,
+                ("FETC?", ""),
+                ("SYST:ERR?", '-230,"Data corrupt or stale"'),
+                _NO_ERROR,
+            ],
+        ) as instrument,
+        pytest.raises(RuntimeError, match="reported SCPI errors"),
+    ):
+        instrument.fetch()
+
+
+@pytest.mark.parametrize("error", [OSError("transport failure"), TimeoutError("read timeout")])
+def test_adapter_read_error_propagates(error):
     adapter = ProtocolAdapter(
         [
             ("FORM:DATA ASC", None),
@@ -461,14 +491,16 @@ def test_adapter_read_error_propagates():
 
     def fail_fetch_read(**kwargs):
         if adapter._index == 3:
-            raise OSError("transport failure")
+            raise error
         return original_read(**kwargs)
 
     adapter._read = fail_fetch_read
     instrument = Keysight34465A(adapter)
 
-    with pytest.raises(OSError, match="transport failure"):
+    with pytest.raises(type(error)) as raised:
         instrument.fetch()
+
+    assert raised.value is error
 
 
 @pytest.mark.parametrize(
@@ -476,12 +508,16 @@ def test_adapter_read_error_propagates():
     [
         ("configure", ("unknown",), {}),
         ("configure", ("DCV",), {"range_": 0.5}),
+        ("configure", ("DCV",), {"range_": True}),
         ("configure", ("CONT",), {"range_": 100.0}),
         ("configure", ("FREQ",), {"nplc": 1.0}),
         ("configure", ("DCV",), {"nplc": 0.5}),
+        ("configure", ("DCV",), {"nplc": True}),
+        ("configure", ("DCV",), {"autozero_enabled": 1}),
         ("acquire", (True,), {}),
         ("acquire", (2.5,), {}),
         ("acquire", (50_001,), {}),
+        ("acquire", (10**400,), {}),
         ("acquire", (2,), {"trigger_delay": float("nan")}),
         ("arm", (2, 0), {}),
         ("arm", (2,), {"trigger_delay": float("inf")}),
@@ -502,9 +538,12 @@ def test_invalid_composite_arguments_do_not_write(method_name, args, kwargs):
     ("property_name", "value"),
     [
         ("voltage_range", 0.5),
+        ("voltage_range", True),
+        ("sample_count", True),
         ("sample_count", 1.5),
         ("trigger_count", 0),
         ("trigger_delay", float("nan")),
+        ("trigger_delay", False),
         ("display_enabled", 1),
         ("trigger_source", "INT"),
     ],
