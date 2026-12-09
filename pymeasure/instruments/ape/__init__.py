@@ -22,5 +22,5 @@
 # THE SOFTWARE.
 #
 
-from .pulsecheck import PulseCheck
-from .pulsecheck_usb import PulseCheckUSB
+from .pulsecheck import PulseCheck, TriggerMode
+from .pulselink_remote_control import PulseLinkRemoteControl

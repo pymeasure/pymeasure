@@ -37,8 +37,7 @@ import time
 import numpy as np
 import pytest
 
-from pymeasure.instruments.ape import PulseCheck
-from pymeasure.instruments.ape.pulsecheck import TRIGGER_MODES
+from pymeasure.instruments.ape import PulseCheck, TriggerMode
 
 #: Settings the tests below write, and which are restored when they are done.
 #: `filter` comes last, since leaving `trigger_mode` forces it to 'low' (see
@@ -54,28 +53,7 @@ def instrument(connected_device_address):
     settings = {name: getattr(inst, name) for name in RESTORED_SETTINGS}
     yield inst
     for name, value in settings.items():
-        assert set_and_read(inst, name, value) == value, f"could not restore {name}"
-
-
-def set_and_read(instrument, name, value, timeout=10):
-    """Write a property and read it back, repeating until the setting arrives.
-
-    The instrument discards a setting if the next command follows too closely, and
-    occasionally even then, so the value is written repeatedly rather than only polled.
-
-    :param instrument: the instrument to write to.
-    :param name: name of the property.
-    :param value: value to write.
-    :param timeout: how long to keep trying, in s.
-    :returns: the value read back.
-    """
-    deadline = time.monotonic() + timeout
-    while True:
-        setattr(instrument, name, value)
-        time.sleep(0.3)
-        read = getattr(instrument, name)
-        if read == value or time.monotonic() > deadline:
-            return read
+        assert inst.set_and_read(name, value) == value, f"could not restore {name}"
 
 
 def test_resolution(instrument):
@@ -98,61 +76,61 @@ def test_settings(instrument):
 
 @pytest.mark.parametrize("value", [1, 3, 10, 30, 100, 300])
 def test_sensitivity(instrument, value):
-    assert set_and_read(instrument, "sensitivity", value) == value
+    assert instrument.set_and_read("sensitivity", value) == value
 
 
 @pytest.mark.parametrize("value", [0, 100, 500, 999])
 def test_gain(instrument, value):
-    assert set_and_read(instrument, "gain", value) == value
+    assert instrument.set_and_read("gain", value) == value
 
 
 @pytest.mark.parametrize("value", ["low", "medium", "high"])
 def test_filter(instrument, value):
-    assert set_and_read(instrument, "filter", value) == value
+    assert instrument.set_and_read("filter", value) == value
 
 
 @pytest.mark.parametrize("value", [1, 2, 4, 8, 16])
 def test_averages(instrument, value):
-    assert set_and_read(instrument, "averages", value) == value
+    assert instrument.set_and_read("averages", value) == value
 
 
 @pytest.mark.parametrize("value", [1.5e-12, 5e-12, 15e-12, 50e-12, 150e-12])
 def test_scan_range(instrument, value):
-    assert set_and_read(instrument, "scan_range", value) == value
+    assert instrument.set_and_read("scan_range", value) == value
 
 
 @pytest.mark.parametrize("value", [False, True])
 def test_math_enabled(instrument, value):
-    assert set_and_read(instrument, "math_enabled", value) == value
+    assert instrument.set_and_read("math_enabled", value) == value
 
 
 @pytest.mark.parametrize("value", [False, True])
 def test_measurement_running(instrument, value):
-    assert set_and_read(instrument, "measurement_running", value) == value
+    assert instrument.set_and_read("measurement_running", value) == value
 
 
-@pytest.mark.parametrize("value", list(TRIGGER_MODES))
+@pytest.mark.parametrize("value", list(TriggerMode))
 def test_trigger_mode(instrument, value):
-    assert set_and_read(instrument, "trigger_mode", value) == value
+    assert instrument.set_and_read("trigger_mode", value) == value
 
 
 def test_trigger_mode_resets_filter(instrument):
     """The 'trigger' mode forces the filter to 'low', and it stays there on the way back."""
-    assert set_and_read(instrument, "trigger_mode", "freerun") == "freerun"
-    assert set_and_read(instrument, "filter", "high") == "high"
+    assert instrument.set_and_read("trigger_mode", TriggerMode.FREERUN) == TriggerMode.FREERUN
+    assert instrument.set_and_read("filter", "high") == "high"
 
-    assert set_and_read(instrument, "trigger_mode", "trigger") == "trigger"
+    assert instrument.set_and_read("trigger_mode", TriggerMode.TRIGGER) == TriggerMode.TRIGGER
     assert instrument.filter == "low"
-    assert set_and_read(instrument, "trigger_mode", "freerun") == "freerun"
+    assert instrument.set_and_read("trigger_mode", TriggerMode.FREERUN) == TriggerMode.FREERUN
     assert instrument.filter == "low"
 
 
-@pytest.mark.parametrize("mode", ["fringe", "slow"])
+@pytest.mark.parametrize("mode", [TriggerMode.FRINGE, TriggerMode.SLOW])
 def test_other_trigger_modes_keep_filter(instrument, mode):
-    assert set_and_read(instrument, "trigger_mode", "freerun") == "freerun"
-    assert set_and_read(instrument, "filter", "high") == "high"
+    assert instrument.set_and_read("trigger_mode", TriggerMode.FREERUN) == TriggerMode.FREERUN
+    assert instrument.set_and_read("filter", "high") == "high"
 
-    assert set_and_read(instrument, "trigger_mode", mode) == mode
+    assert instrument.set_and_read("trigger_mode", mode) == mode
     assert instrument.filter == "high"
 
 
@@ -178,7 +156,7 @@ def test_raw_acf_after_other_commands(instrument):
 
 @pytest.mark.parametrize("scan_range", [5e-12, 50e-12, 150e-12])
 def test_acf(instrument, scan_range):
-    assert set_and_read(instrument, "scan_range", scan_range) == scan_range
+    assert instrument.set_and_read("scan_range", scan_range) == scan_range
     delay, acf = instrument.acf
     assert len(delay) == len(acf) == instrument.resolution
     assert np.isclose(delay[-1] - delay[0], scan_range, rtol=1e-6, atol=0)

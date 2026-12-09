@@ -25,20 +25,32 @@
 import logging
 import struct
 import time
+from enum import IntEnum
+from typing import Any
 
 import numpy as np
 
-from pymeasure.instruments import Instrument
+from pymeasure.instruments import AdapterType, Instrument
 from pymeasure.instruments.validators import strict_discrete_set, strict_range
 
 log = logging.getLogger(__name__)
 log.addHandler(logging.NullHandler())
 
-#: Trigger modes and the index the ``TF`` set-command expects for each.
-TRIGGER_MODES = {"freerun": 0, "trigger": 1, "fringe": 2, "slow": 3}
 
-#: The ``GTF`` get-command reports the mode bit-coded rather than by its index.
-TRIGGER_MODE_CODES = {0: "freerun", 1: "trigger", 2: "fringe", 4: "slow"}
+class TriggerMode(IntEnum):
+    """Represent the trigger modes, valued by the index the ``TF`` command expects."""
+
+    FREERUN = 0
+    TRIGGER = 1
+    FRINGE = 2
+    SLOW = 3
+
+
+def _decode_trigger_mode(code: int) -> TriggerMode:
+    """Convert the bit-coded ``GTF`` reply (0, 1, 2 or 4) into a :class:`TriggerMode`."""
+    if code not in (0, 1, 2, 4):
+        raise ValueError(f"Unknown trigger mode code {code}.")
+    return TriggerMode(code.bit_length())
 
 
 class PulseCheck(Instrument):
@@ -48,18 +60,9 @@ class PulseCheck(Instrument):
     parity, 1 stop bit, with commands terminated by a carriage return.
 
     The instrument silently discards a setting if the next command follows too
-    closely, and occasionally even then. Leave at least 0.3 s after writing a
-    property, and read the property back to confirm the setting arrived::
-
-        def set_and_read(instrument, name, value, timeout=10):
-            # write the property until the setting arrives, and return what it reads back
-            deadline = time.monotonic() + timeout
-            while True:
-                setattr(instrument, name, value)
-                time.sleep(0.3)
-                read = getattr(instrument, name)
-                if read == value or time.monotonic() > deadline:
-                    return read
+    closely, so consecutive commands are spaced by at least
+    :attr:`WRITE_INTERVAL`. As a setting occasionally gets lost even then, use
+    :meth:`set_and_read` where it has to arrive.
 
     :param adapter: pyvisa resource name of the instrument or an adapter instance.
     :param name: name of the instrument.
@@ -67,25 +70,39 @@ class PulseCheck(Instrument):
     :param kwargs: any valid key-word argument for :class:`~pymeasure.instruments.Instrument`.
     """
 
-    def __init__(self, adapter, name="APE PulseCheck", baud_rate=38400, **kwargs):
-        self._last_command = ""
-        kwargs.setdefault("write_termination", "\r")
-        kwargs.setdefault("asrl", {}).setdefault("baud_rate", baud_rate)
-        super().__init__(adapter, name, **kwargs)
+    #: Minimum time between two commands, in s.
+    WRITE_INTERVAL = 0.3
 
-    def write(self, command):
+    def __init__(
+        self,
+        adapter: AdapterType,
+        name: str = "APE PulseCheck",
+        baud_rate: int = 38400,
+        **kwargs,
+    ) -> None:
+        self._last_command = ""
+        self._next_write = 0.0
+        kwargs.setdefault("asrl", {}).setdefault("baud_rate", baud_rate)
+        super().__init__(adapter, name, write_termination="\r", **kwargs)
+
+    def write(self, command: str) -> None:
         """Write a command to the instrument, terminated by a carriage return.
 
         The device's replies are raw bytes without any framing that would
         identify their type or length, so the command is remembered for
-        :meth:`read` to know how to decode the reply.
+        :meth:`read` to know how to decode the reply. If the previous command
+        was written less than :attr:`WRITE_INTERVAL` ago, wait for the rest.
 
         :param command: command string, e.g. ``"GG"`` or ``"F2"``.
         """
+        now = time.monotonic()
+        if now < self._next_write:
+            time.sleep(self._next_write - now)
+        self._next_write = max(now, self._next_write) + self.WRITE_INTERVAL
         self._last_command = command
         super().write(command)
 
-    def read(self):
+    def read(self) -> str:
         """Read the raw binary reply belonging to the most recently written command."""
         if self._last_command in ("GG", "GPM"):
             return str(struct.unpack(">H", self.read_bytes(2))[0])
@@ -99,7 +116,7 @@ class PulseCheck(Instrument):
         """Get the number of samples per autocorrelation trace
         (int, one of 4, 8, 16, 32, 64, 128, 256).
 
-        The instrument firmware does not support changing this remotely yet.
+        No remote command to change it is known.
         """,
         cast=int,
     )
@@ -189,22 +206,19 @@ class PulseCheck(Instrument):
 
     trigger_mode = Instrument.control(
         "GTF", "TF%d",
-        """Control the trigger mode (str, one of 'freerun', 'trigger', 'fringe', 'slow').
+        """Control the trigger mode (:class:`TriggerMode`).
 
-        Selecting 'trigger' forces :attr:`filter` to 'low', and leaves it there when
-        another mode is selected again.
+        Selecting ``TriggerMode.TRIGGER`` forces :attr:`filter` to 'low', and leaves it
+        there when another mode is selected again.
         """,
         validator=strict_discrete_set,
-        values=list(TRIGGER_MODES),
-        # get and set use different (bit-coded vs. index) encodings, so map manually
-        # instead of via `map_values`, which assumes a single shared encoding.
-        get_process=lambda code: TRIGGER_MODE_CODES.get(code, f"unknown ({code})"),
-        set_process=lambda mode: TRIGGER_MODES[mode],
+        values=list(TriggerMode),
         cast=int,
+        get_process=_decode_trigger_mode,
     )
 
     @property
-    def settings(self):
+    def settings(self) -> dict[str, Any]:
         """Get a dictionary of the instrument's current settings."""
         return {
             "sensitivity": self.sensitivity,
@@ -218,14 +232,30 @@ class PulseCheck(Instrument):
             "trigger_mode": self.trigger_mode,
         }
 
-    def tune(self, delta):
+    def set_and_read(self, name: str, value: Any, timeout: float = 10) -> Any:
+        """Set a property and read it back, repeating the setting until it arrives.
+
+        :param name: name of the property, e.g. ``"gain"``.
+        :param value: value to set.
+        :param timeout: how long to keep trying, in s.
+        :returns: the value read back, which differs from `value` if the setting
+            did not arrive within `timeout`.
+        """
+        deadline = time.monotonic() + timeout
+        while True:
+            setattr(self, name, value)
+            read = getattr(self, name)
+            if read == value or time.monotonic() > deadline:
+                return read
+
+    def tune(self, delta: int) -> None:
         """Adjust the turning angle/phase-modulation position by a relative amount.
 
-        :param delta: relative tuning step (int).
+        :param delta: relative tuning step.
         """
         self.write(f"TU{int(delta)}")
 
-    def set_alpha(self, alpha, retries=1, timeout=60):
+    def set_alpha(self, alpha: int, retries: int = 1, timeout: float = 60) -> None:
         """Move the turning angle/phase-modulation position to an absolute target.
 
         The instrument only accepts relative tuning steps via :meth:`tune`, so
@@ -234,7 +264,7 @@ class PulseCheck(Instrument):
         polls, tuning is retried up to `retries` times, mirroring the original
         MATLAB driver's stuck-detection.
 
-        :param alpha: target turning angle/phase-modulation position (int).
+        :param alpha: target turning angle/phase-modulation position.
         :param retries: number of additional attempts if tuning gets stuck.
         :param timeout: how long to keep tuning altogether, in s.
         :raises TimeoutError: if the target is not reached within `timeout`, or
@@ -244,7 +274,7 @@ class PulseCheck(Instrument):
             raise ValueError(f"retries has to be zero or more, not {retries}.")
         deadline = time.monotonic() + timeout
 
-        def raise_if_timed_out(position):
+        def raise_if_timed_out(position: int) -> None:
             if time.monotonic() > deadline:
                 raise TimeoutError(
                     f"Tuning alpha to {alpha} timed out at {position} after {timeout} s."
@@ -280,12 +310,12 @@ class PulseCheck(Instrument):
             f"Tuning alpha to {alpha} got stuck after {total_attempts} attempt(s)."
         )
 
-    def raw_acf(self):
+    def raw_acf(self) -> list[int]:
         """Measure one autocorrelation trace as raw (unscaled) detector counts.
 
         The number of samples returned equals :attr:`resolution`.
 
-        :returns: list of int, the raw detector counts.
+        :returns: the raw detector counts.
         """
         n_samples = self.resolution
         # No other command may be written between write() and read_bytes() below
@@ -296,7 +326,7 @@ class PulseCheck(Instrument):
         return [value >> 6 for value in struct.unpack(f">{n_samples}H", raw)]
 
     @property
-    def acf(self):
+    def acf(self) -> tuple[np.ndarray, np.ndarray]:
         """Get one autocorrelation trace together with its delay axis, as a tuple
         ``(delay, acf)`` of numpy arrays; the delay axis is in seconds, the
         autocorrelation is in raw detector counts.

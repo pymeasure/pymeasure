@@ -26,7 +26,7 @@
 
 Enable the TCP/IP port in the software under ``Extras`` → ``TCP``, then run::
 
-    pytest tests/instruments/ape/test_pulsecheck_usb_with_device.py \
+    pytest tests/instruments/ape/test_pulselink_remote_control_with_device.py \
         --device-address TCPIP::192.168.0.10::51123::SOCKET
 
 The settings the tests change are read at the start and written back afterwards. The delay
@@ -39,8 +39,8 @@ import time
 import numpy as np
 import pytest
 
-from pymeasure.instruments.ape import PulseCheckUSB
-from pymeasure.instruments.ape.pulsecheck_usb import (
+from pymeasure.instruments.ape import PulseLinkRemoteControl
+from pymeasure.instruments.ape.pulselink_remote_control import (
     AVERAGES,
     RESOLUTIONS,
     BusyStatus,
@@ -57,7 +57,7 @@ RESTORED_SETTINGS = ("measurement_running", "autogain_enabled", "averages", "res
 
 @pytest.fixture(scope="module")
 def instrument(connected_device_address):
-    inst = PulseCheckUSB(connected_device_address)
+    inst = PulseLinkRemoteControl(connected_device_address)
     settings = {name: getattr(inst, name) for name in RESTORED_SETTINGS}
     yield inst
     for name, value in settings.items():

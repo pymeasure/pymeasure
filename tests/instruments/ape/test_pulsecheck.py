@@ -25,17 +25,16 @@ import struct
 
 import pytest
 
-from pymeasure.instruments.ape import PulseCheck
+from pymeasure.instruments.ape import PulseCheck, TriggerMode
 from pymeasure.instruments.ape import pulsecheck as pulsecheck_module
 from pymeasure.test import expected_protocol
 
 
-def test_connection_settings_can_be_overridden():
-    """The defaults must not clash with connection settings passed by the user."""
+def test_baud_rate_can_be_overridden():
+    """The default must not clash with a baud rate passed by the user."""
     with expected_protocol(
         PulseCheck,
         [("GTA", b"\x07")],
-        write_termination="\r",
         asrl={"baud_rate": 9600},
     ) as inst:
         assert inst.tau_register == 7
@@ -135,33 +134,31 @@ def test_sensitivity():
         inst.sensitivity = 300
 
 
-@pytest.mark.parametrize("code, mode", [(0, "freerun"), (1, "trigger"),
-                                        (2, "fringe"), (4, "slow")])
+@pytest.mark.parametrize("code, mode", [(0, TriggerMode.FREERUN), (1, TriggerMode.TRIGGER),
+                                        (2, TriggerMode.FRINGE), (4, TriggerMode.SLOW)])
 def test_trigger_mode_get(code, mode):
     with expected_protocol(
         PulseCheck,
         [("GTF", bytes([code]))],
     ) as inst:
-        assert inst.trigger_mode == mode
+        assert inst.trigger_mode is mode
 
 
-@pytest.mark.parametrize("mode, index", [("freerun", 0), ("trigger", 1),
-                                         ("fringe", 2), ("slow", 3)])
-def test_trigger_mode_set(mode, index):
+@pytest.mark.parametrize("mode", list(TriggerMode))
+def test_trigger_mode_set(mode):
     with expected_protocol(
         PulseCheck,
-        [(f"TF{index}", None)],
+        [(f"TF{mode.value}", None)],
     ) as inst:
         inst.trigger_mode = mode
 
 
 def test_trigger_mode_get_unknown_code():
-    """An undocumented code has to be readable, since `settings` reads the mode as well."""
     with expected_protocol(
         PulseCheck,
         [("GTF", b"\x03")],
-    ) as inst:
-        assert inst.trigger_mode == "unknown (3)"
+    ) as inst, pytest.raises(ValueError, match="Unknown trigger mode code 3"):
+        _ = inst.trigger_mode
 
 
 def test_raw_acf():
@@ -243,7 +240,8 @@ def test_set_alpha_rejects_negative_retries():
 def test_set_alpha_raises_timeout_error_when_deadline_passes(monkeypatch):
     """Verify that a position which keeps moving without arriving does not loop forever."""
     monkeypatch.setattr(pulsecheck_module.time, "sleep", lambda seconds: None)
-    clock = iter([0, 10, 100])  # deadline = 60; tripped right after the settling wait
+    # deadline = 60; tripped right after the settling wait. The 0s are read by write().
+    clock = iter([0, 0, 10, 0, 0, 100])
     monkeypatch.setattr(pulsecheck_module.time, "monotonic", lambda: next(clock))
     with expected_protocol(
         PulseCheck,
@@ -259,7 +257,8 @@ def test_set_alpha_raises_timeout_error_when_deadline_passes(monkeypatch):
 def test_set_alpha_raises_when_target_reached_after_timeout(monkeypatch):
     """Reaching the target after the deadline must report a timeout, not success."""
     monkeypatch.setattr(pulsecheck_module.time, "sleep", lambda seconds: None)
-    clock = iter([0, 10, 20, 100])  # deadline = 60; only the success check at 100 is past it
+    # deadline = 60; only the success check at 100 is past it. The 0s are read by write().
+    clock = iter([0, 0, 10, 0, 0, 20, 100])
     monkeypatch.setattr(pulsecheck_module.time, "monotonic", lambda: next(clock))
     with expected_protocol(
         PulseCheck,
@@ -270,6 +269,47 @@ def test_set_alpha_raises_when_target_reached_after_timeout(monkeypatch):
         ],
     ) as inst, pytest.raises(TimeoutError, match="timed out"):
         inst.set_alpha(100)
+
+
+def test_write_waits_for_the_write_interval(monkeypatch):
+    sleeps = []
+    monkeypatch.setattr(pulsecheck_module.time, "sleep", sleeps.append)
+    clock = iter([100, 100.1, 105])
+    monkeypatch.setattr(pulsecheck_module.time, "monotonic", lambda: next(clock))
+    with expected_protocol(
+        PulseCheck,
+        [("GN500", None), ("A8", None), ("F3", None)],
+    ) as inst:
+        inst.gain = 500
+        inst.averages = 8
+        inst.filter = "high"
+    assert sleeps == [pytest.approx(0.2)]
+
+
+def test_set_and_read_repeats_a_lost_setting(monkeypatch):
+    monkeypatch.setattr(pulsecheck_module.time, "sleep", lambda seconds: None)
+    with expected_protocol(
+        PulseCheck,
+        [
+            ("GN500", None),
+            ("GG", struct.pack(">H", 250)),
+            ("GN500", None),
+            ("GG", struct.pack(">H", 500)),
+        ],
+    ) as inst:
+        assert inst.set_and_read("gain", 500) == 500
+
+
+def test_set_and_read_gives_up_after_timeout(monkeypatch):
+    monkeypatch.setattr(pulsecheck_module.time, "sleep", lambda seconds: None)
+    # deadline = 10; the other values are read by write()
+    clock = iter([0, 0, 0, 20])
+    monkeypatch.setattr(pulsecheck_module.time, "monotonic", lambda: next(clock))
+    with expected_protocol(
+        PulseCheck,
+        [("GN500", None), ("GG", struct.pack(">H", 250))],
+    ) as inst:
+        assert inst.set_and_read("gain", 500) == 250
 
 
 def test_tune():
@@ -304,5 +344,5 @@ def test_settings():
             "resolution": 4,
             "alpha": 1000,
             "math_enabled": True,
-            "trigger_mode": "freerun",
+            "trigger_mode": TriggerMode.FREERUN,
         }

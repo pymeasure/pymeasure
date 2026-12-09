@@ -28,7 +28,7 @@ from enum import IntFlag
 
 import numpy as np
 
-from pymeasure.instruments import Instrument, SCPIMixin, cast_or_str
+from pymeasure.instruments import AdapterType, Instrument, SCPIMixin, cast_or_str
 from pymeasure.instruments.validators import strict_discrete_set, strict_range
 
 log = logging.getLogger(__name__)
@@ -38,56 +38,24 @@ log.addHandler(logging.NullHandler())
 #: Numbers of samples per trace, in the order the ``STATUS:RESOLUTION`` command indexes them.
 RESOLUTIONS = (200, 500, 1000, 1500, 2000)
 
-#: Resolution names, in the same order; the software accepts them instead of the index.
-RESOLUTION_NAMES = ("very low", "low", "medium", "high", "very high")
-
 #: Numbers of averaged measurements, in the order the ``STATUS:AVERAGE`` command indexes them.
 AVERAGES = (1, 2, 4, 8, 16)
 
 
-def parse_resolution(reply):
-    """Convert a ``STATUS:RESOLUTION?`` reply into a number of samples per trace.
-
-    The software answers with the number of samples, while the manual documents the index,
-    the number of samples and a name as equivalent notations, so all three are accepted here.
-
-    :param reply: the reply of the instrument (str).
-    :returns: number of samples per trace (int).
-    :raises ValueError: if the reply is none of the three notations.
-    """
-    reply = reply.strip().lower()
-    if reply in RESOLUTION_NAMES:
-        return RESOLUTIONS[RESOLUTION_NAMES.index(reply)]
-    value = int(reply)
-    if value in RESOLUTIONS:
-        return value
-    if 0 <= value < len(RESOLUTIONS):
-        return RESOLUTIONS[value]
-    raise ValueError(f"Cannot interpret '{reply}' as a resolution.")
-
-
-def parse_averages(reply):
+def parse_averages(reply: str) -> int:
     """Convert a ``STATUS:AVERAGE?`` reply into a number of averaged measurements.
 
-    The software answers with a name followed by the number in brackets, e.g. ``'Off'`` or
-    ``'Low (2)'``, while the manual documents the index the set command expects. A bare number
-    is read as the number of measurements where that is possible, and as the index otherwise,
-    so the indices 1, 2 and 4 cannot be told apart from the counts of the same name.
+    The software answers with a name followed by the number in brackets, e.g. ``'Low (2)'``,
+    or with ``'Off'`` for a single measurement.
 
-    :param reply: the reply of the instrument (str).
-    :returns: number of measurements averaged into one trace (int).
-    :raises ValueError: if the reply is neither a name nor a count nor an index.
+    :param reply: the reply of the instrument.
+    :returns: number of measurements averaged into one trace.
+    :raises ValueError: if the reply has neither form.
     """
-    reply = reply.strip().lower()
-    if "(" in reply:
-        return int(reply[reply.index("(") + 1:reply.index(")")])
-    if reply.startswith("off"):
+    if reply == "Off":
         return 1
-    value = int(reply)
-    if value in AVERAGES:
-        return value
-    if 0 <= value < len(AVERAGES):
-        return AVERAGES[value]
+    if "(" in reply and reply.endswith(")"):
+        return int(reply[reply.index("(") + 1:-1])
     raise ValueError(f"Cannot interpret '{reply}' as a number of averages.")
 
 
@@ -100,9 +68,9 @@ class OperationStatus(IntFlag):
     DEVICE_READY = 1 << 3
     DEVICE_BUSY = 1 << 4
     STANDBY = 1 << 5  #: delay motor switched off
-    DATA_ERROR = 1 << 6  #: ACF not valid, see :attr:`PulseCheckUSB.data_errors`
+    DATA_ERROR = 1 << 6  #: ACF not valid, see :attr:`PulseLinkRemoteControl.data_errors`
     SOFTWARE_ERROR = 1 << 7
-    FIRMWARE_ERROR = 1 << 8  #: see :attr:`PulseCheckUSB.firmware_errors`
+    FIRMWARE_ERROR = 1 << 8  #: see :attr:`PulseLinkRemoteControl.firmware_errors`
     SHUTDOWN = 1 << 9
     SERVICE_MODE = 1 << 10
 
@@ -153,18 +121,18 @@ class FirmwareError(IntFlag):
     DATA_TIMEOUT = 1 << 11
 
 
-class PulseCheckUSB(SCPIMixin, Instrument):
-    """Represent the APE pulseCheck USB autocorrelator.
+class PulseLinkRemoteControl(SCPIMixin, Instrument):
+    """Represent the remote control of the APE pulseLink software for a pulseCheck USB.
 
-    The autocorrelator is attached via USB to a Windows PC running the APE pulseLink control
-    software, and that software provides the remote interface: it has to be running, and its
-    TCP/IP port has to be enabled under ``Extras`` → ``TCP`` (APE recommends a port number
-    between 50000 and 64000). This driver connects to that port, either on the local machine or
-    over the network::
+    The pulseCheck USB autocorrelator is attached via USB to a Windows PC running the APE
+    pulseLink control software, and that software provides the remote interface: it has to be
+    running, and its TCP/IP port has to be enabled under ``Extras`` → ``TCP`` (APE recommends a
+    port number between 50000 and 64000). This driver connects to that port, either on the local
+    machine or over the network::
 
-        from pymeasure.instruments.ape import PulseCheckUSB
+        from pymeasure.instruments.ape import PulseLinkRemoteControl
 
-        pulse_check = PulseCheckUSB("TCPIP::192.168.0.10::51123::SOCKET")
+        pulse_check = PulseLinkRemoteControl("TCPIP::192.168.0.10::51123::SOCKET")
         print(pulse_check.id)
         pulse_check.measurement_running = True
         delay, intensity = pulse_check.acf
@@ -186,17 +154,23 @@ class PulseCheckUSB(SCPIMixin, Instrument):
     :param kwargs: any valid key-word argument for :class:`~pymeasure.instruments.Instrument`.
     """
 
-    def __init__(self, adapter, name="APE pulseCheck USB", connection_delay=1, **kwargs):
-        kwargs.setdefault("write_termination", "\r\n")
-        kwargs.setdefault("read_termination", "\n")
+    def __init__(
+        self,
+        adapter: AdapterType,
+        name: str = "APE pulseCheck USB",
+        connection_delay: float = 1,
+        **kwargs,
+    ) -> None:
         kwargs.setdefault("timeout", 5000)
-        super().__init__(adapter, name, **kwargs)
+        super().__init__(
+            adapter, name, write_termination="\r\n", read_termination="\n", **kwargs
+        )
         if isinstance(adapter, (int, str)):
             # only when this call opened the connection: the software silently drops commands
             # sent right after. A ready-made adapter is assumed to be connected already.
             time.sleep(connection_delay)
 
-    def read(self):
+    def read(self) -> str:
         """Read a reply, discarding the padding null bytes the software may add.
 
         :raises ValueError: if the software did not understand the command.
@@ -206,15 +180,15 @@ class PulseCheckUSB(SCPIMixin, Instrument):
             raise ValueError(f"{self.name} did not understand the command.")
         return reply
 
-    def _read_block(self):
+    def _read_block(self) -> bytes:
         """Read the payload of a definite length block, whose ``#`` is already consumed.
 
-        :returns: the payload of the block (bytes).
+        :returns: the payload of the block.
         """
         digits = int(self.read_bytes(1))
         return self.read_bytes(int(self.read_bytes(digits)))
 
-    def _read_trace(self, command):
+    def _read_trace(self, command: str) -> tuple[np.ndarray, np.ndarray]:
         """Read a trace transferred as a block of interleaved intensity and delay values.
 
         :param command: query returning the trace.
@@ -343,8 +317,7 @@ class PulseCheckUSB(SCPIMixin, Instrument):
         validator=strict_discrete_set,
         values=RESOLUTIONS,
         set_process=RESOLUTIONS.index,
-        cast=str,
-        get_process=parse_resolution,
+        cast=int,
     )
 
     fit_type = Instrument.control(
@@ -437,7 +410,7 @@ class PulseCheckUSB(SCPIMixin, Instrument):
     )
 
     @property
-    def acf(self):
+    def acf(self) -> tuple[np.ndarray, np.ndarray]:
         """Get the raw autocorrelation as a tuple ``(delay, intensity)`` of numpy arrays, with
         the delay in s and the intensity in arbitrary units.
 
@@ -446,7 +419,7 @@ class PulseCheckUSB(SCPIMixin, Instrument):
         return self._read_trace("ACF:DATA?")
 
     @property
-    def displayed_acf(self):
+    def displayed_acf(self) -> tuple[np.ndarray, np.ndarray]:
         """Get the autocorrelation as displayed by the software, i.e. with filtering and
         averaging applied, as a tuple ``(delay, intensity)`` of numpy arrays, with the delay in
         s and the intensity in arbitrary units.
@@ -454,7 +427,7 @@ class PulseCheckUSB(SCPIMixin, Instrument):
         return self._read_trace("ACF:DISPLAYED_ACF?")
 
     @property
-    def acf_mean_data(self):
+    def acf_mean_data(self) -> dict[str, float]:
         """Get the mean values of the autocorrelation as a dict with the keys 'average',
         'delay_max', 'delay_min' (in s), 'intensity_max' and 'intensity_min'.
         """
@@ -483,8 +456,10 @@ class PulseCheckUSB(SCPIMixin, Instrument):
     fwhm = Instrument.measurement(
         "ACF:FWHM?",
         """Get the FWHM of the measured autocorrelation in s (float).""",
+        # Temporary, as long as CommonBase.values only logs a failed cast and falls back to
+        # str: keep the reply, so that float() raises with a helpful message if the software
+        # reports a problem instead of a value.
         cast=cast_or_str(float),
-        # float() raises with a helpful message if the software reports a problem instead
         get_process=lambda value: float(value) * 1e-12,
     )
 
@@ -495,8 +470,10 @@ class PulseCheckUSB(SCPIMixin, Instrument):
         Use :attr:`fit_type` to select the model that is fitted; without a fit the software
         answers with "No fit data" instead of a value.
         """,
+        # Temporary, as long as CommonBase.values only logs a failed cast and falls back to
+        # str: keep the reply, so that float() raises with a helpful message if the software
+        # reports a problem instead of a value.
         cast=cast_or_str(float),
-        # float() raises with a helpful message if the software has no fit to report
         get_process=lambda value: float(value) * 1e-12,
     )
 
@@ -552,7 +529,7 @@ class PulseCheckUSB(SCPIMixin, Instrument):
         maxsplit=0,
     )
 
-    def check_errors(self):
+    def check_errors(self) -> list[FirmwareError]:
         """Read the errors the controller firmware reports.
 
         The software does not implement the SCPI error queue, the firmware error register is
