@@ -1,6 +1,6 @@
-##############################
-Rigol DG800 waveform generator
-##############################
+######################################
+Rigol DG800 Series Waveform Generators
+######################################
 
 .. autoclass:: pymeasure.instruments.rigol.DG800
     :members:
