@@ -24,7 +24,8 @@
 
 from pymeasure.instruments.rigol import DG800, RigolGenerator
 
-# for now all test code is in test_rigol_dg800(_with_device).py
+# for now all test code is in the specific device tests 
+# (test_rigol_dg800(_with_device).py, test_rigol_dg5000pro.py)
 
 
 def test_rigol_generator_drivers_share_protocol_base():

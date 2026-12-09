@@ -34,13 +34,22 @@ from .rigol_generator import (
 class VoltageChannel(RigolGeneratorChannel):
     """Represents a voltage channel of the DG800 signal generator."""
 
-    # LEGACY! Set load='INF' for high impedance.
+    #FIXME: DG800/900 offers a plethora of values for FUNCtion. Newer generators
+    # only offer basic patterns here and put the more exotic ones into a
+    # separate call like FUNCtion:ADVance:ARB.
+    # For now only a small extension of the many DG800 functions beyond the basic ones.
+    function_values = {"SIN", "SQU", "RAMP", "PULS", "NOIS", "ARB", "HARM", "DC",
+    "KAISER", "ROUNDPM", "SINC", "NEGRAMP", "ATTALT", "AMPALT", "STAIRDN", "STAIRUP",
+    "STAIRUD", "CPULSE", "PPULSE", "NPULSE", "TRAPEZIA"}
+
     high_impedance = Channel.setting(
         ":OUTP{ch}:IMP %s",
         """Control the output impedance to be HighZ.
         This means displayed voltages will be internally converted to
         correspond that seen by an infinite load, not 50 Ohms.
-        See p. 82 of the manual for more information.""",
+        See p. 82 of the manual for more information.
+        .. deprecated :: 0.17.0
+        USE :meth: `load` instead.""",
         validator=truncated_discrete_set,
         values={True: "INF", False: "50"},
         map_values=True,
@@ -76,7 +85,10 @@ class VoltageChannel(RigolGeneratorChannel):
     shape = Channel.control(
         ":SOUR{ch}:FUNC?",
         ":SOUR{ch}:FUNC %s",
-        """Control the waveform type of the specified channel.""",
+        """Control the waveform type of the specified channel. (string)
+        .. deprecated :: 0.17.0
+        USE :meth: `function` instead.
+        """,
         cast=str,
     )
 

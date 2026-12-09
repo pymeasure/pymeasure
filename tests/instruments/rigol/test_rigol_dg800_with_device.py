@@ -40,6 +40,13 @@ def test_idn_responds(rigoldg800: DG800):
     print(f"Response: {response}")
 
 
+def test_output_enabled(rigoldg800: DG800):
+    response = rigoldg800.id
+    assert isinstance(response, str)
+    assert response
+    print(f"Output enabled: {response}")
+
+
 def test_frequency(rigoldg800: DG800):
     rigoldg800.channel_1.frequency = 678.3
     assert rigoldg800.channel_1.frequency == pytest.approx(678.3)

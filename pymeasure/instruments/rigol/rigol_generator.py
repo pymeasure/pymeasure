@@ -88,12 +88,12 @@ class RigolGeneratorChannel(Channel):
     output_enabled = Channel.control(
         ":OUTP{ch}?",
         ":OUTP{ch} %s",
-        """Control the status of the channel.
-        True if the channel is on and False if not.""",
-        validator=truncated_discrete_set,
+        """Control whether the channel is enabled (bool).""",
+        validator=strict_discrete_set,
         values={True: "ON", False: "OFF"},
         map_values=True,
         cast=str,
+        dynamic=True,
     )
 
     load = Channel.control(
@@ -103,6 +103,7 @@ class RigolGeneratorChannel(Channel):
          Returns 9.9e+37 for infinite impedance.""",
         validator=joined_validators(strict_discrete_set, strict_range),
         values=[["INF"], [1, 10000]],
+        dynamic=True,
     )
 
     polarity = Channel.control(
@@ -137,8 +138,87 @@ class RigolGeneratorChannel(Channel):
 
     frequency = Channel.control(
         ":SOUR{ch}:FREQ?",
-        ":SOUR{ch}:FREQ %f",
-        """Control the output frequency (Hz)."""
+        ":SOUR{ch}:FREQ %g",
+        """Control the output frequency (Hz) of the channel
+        (float strictly in device / waveform specific limits).""",
+        validator=strict_range,
+        values=(1e-6, 35e6),
+        dynamic=True,
+    )
+
+    amplitude = Channel.control(
+        ":SOUR{ch}:VOLT?",
+        ":SOUR{ch}:VOLT %f",
+        """Control the output amplitude depending on voltage unit selected.""",
+    )
+
+    phase = Channel.control(
+        ":SOUR{ch}:PHAS?",
+        ":SOUR{ch}:PHAS %f",
+        """Control output phase in degrees (float between 0/-360 (device-
+        dependent) and 360).""",
+        validator=strict_range,
+        values=(0, 360),
+        dynamic=True,
+    )
+
+    function = Channel.control(
+        ":SOUR{ch}:FUNC?",
+        ":SOUR{ch}:FUNC %s",
+        """Control Channel waveform (SIN,SQU,RAMP,PULS,NOIS,ARB,HARM,DC etc.).""",
+        validator=strict_discrete_set,
+        values={"SIN", "SQU", "RAMP", "PULS", "NOIS", "ARB", "HARM", "DC"},
+        cast=str
+    )
+
+    offset = Channel.control(
+        ":SOUR{ch}:VOLT:OFFS?",
+        ":SOUR{ch}:VOLT:OFFS %f",
+        """Control offset (Volts).""",
+    )
+
+    voltage_unit = Channel.control(
+        ":SOUR{ch}:VOLT:UNIT?",
+        ":SOUR{ch}:VOLT:UNIT %s",
+        """Control Channel voltage unit (VPP/VRMS/DBM).""",
+        validator=strict_discrete_set,
+        values={"VPP", "VRMS", "DBM"},
+        cast=str
+    )
+
+    psk_state = Channel.control(
+        ":SOUR{ch}:PSK:STAT?",
+        ":SOUR{ch}:PSK:STAT %s",
+        """Control Channel PSK modulation (ON/OFF).""",
+       validator=strict_discrete_set,
+       values={True: 1, False: 0},
+       map_values=True,
+    )
+
+    psk_phase = Channel.control(
+        ":SOUR{ch}:PSK:PHAS?",
+        ":SOUR{ch}:PSK:PHAS %f",
+        """Control Channel PSK phase (degrees).""",
+        validator=strict_range,
+        values=(0, 360),
+    )
+
+    psk_polarity = Channel.control(
+        ":SOUR{ch}:PSK:POL?",
+        ":SOUR{ch}:PSK:POL %s",
+        """ Control Channel PSK polarity (POS/NEG).""",
+        validator=strict_discrete_set,
+        values={"POS", "NEG"},
+        cast=str
+    )
+
+    psk_source = Channel.control(
+        ":SOUR{ch}:PSK:SOUR?",
+        ":SOUR{ch}:PSK:SOUR %s",
+        """Control Channel PSK SOUR (INT/EXT).""",
+        validator=strict_discrete_set,
+        values={"INT", "EXT"},
+        cast=str
     )
 
     waveform = Channel.measurement(
