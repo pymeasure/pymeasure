@@ -263,10 +263,13 @@ class RigolGeneratorChannel(Channel):
 
     square_period = Channel.control(
         ":SOUR{ch}:FUNC:SQU:PER?",
-        ":SOUR{ch}:FUNC:SQU:PER %f",
+        ":SOUR{ch}:FUNC:SQU:PER %.15g",
         """
         Control the period of square waves (in seconds) out of the waveform generator.
         """,
+        validator=strict_range,
+        values=(5.9e-9, 1e6),
+        dynamic=True,
     )
 
     pulse = Channel.setting(
@@ -301,10 +304,13 @@ class RigolGeneratorChannel(Channel):
 
     pulse_width = Channel.control(
         ":SOUR{ch}:FUNC:PULS:WIDT?",
-        ":SOUR{ch}:FUNC:PULS:WIDT %f",
+        ":SOUR{ch}:FUNC:PULS:WIDT %.15g",
         """
         Control the pulse width of pulses (in seconds) out of the waveform generator.
         """,
+        validator=strict_range,
+        values=(8.4e-9, 1e6),
+        dynamic=True,
     )
 
 

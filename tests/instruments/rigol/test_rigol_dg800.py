@@ -275,10 +275,12 @@ def test_channel_1_square_duty_cycle():
 def test_channel_1_square_period():
     with expected_protocol(
             DG800,
-            [(b':SOUR1:FUNC:SQU:PER 0.020000', None),
+            [(b':SOUR1:FUNC:SQU:PER 0.02', None),
+             (b':SOUR1:FUNC:SQU:PER 1e-07', None),
              (b':SOUR1:FUNC:SQU:PER?', b'0.008')],
     ) as inst:
         inst.channel_1.square_period = 0.02
+        inst.channel_1.square_period = 1e-7
         assert inst.channel_1.square_period == 8e-3
 
 
@@ -315,7 +317,7 @@ def test_channel_1_pulse_duty_cycle_getter(comm_pairs, value):
 def test_channel_1_pulse_width_setter():
     with expected_protocol(
             DG800,
-            [(b':SOUR1:FUNC:PULS:WIDT 0.000100', None)],
+            [(b':SOUR1:FUNC:PULS:WIDT 0.0001', None)],
     ) as inst:
         inst.channel_1.pulse_width = 0.0001
 

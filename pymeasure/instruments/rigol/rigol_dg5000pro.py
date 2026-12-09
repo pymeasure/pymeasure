@@ -36,8 +36,8 @@ class VoltageChannel(RigolGeneratorChannel):
 
     output_enabled_values = {True: "1", False: "0"}
 
-    # Infinity is deprecated: use the short SCPI names
-    load_values = [["INF", "Infinity", "MIN", "MAX", "DEF"], [1, 10000]]
+    # Infinity/infinity is deprecated: use the short SCPI names
+    load_values = [["INF", "Infinity", "infinity", "MIN", "MAX", "DEF"], [1, 10000]]
 
     frequency_values = (1e-6, 500e6)
 

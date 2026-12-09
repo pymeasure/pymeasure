@@ -266,3 +266,11 @@ def test_channel_1_voltage_unit_getter():
             [(b':SOUR1:VOLT:UNIT?', b'VPP\n')],
     ) as inst:
         assert inst.channel_1.voltage_unit == 'VPP'
+
+
+def test_channel_1_load_setter_deprecated():
+    with expected_protocol(
+            DG5000Pro,
+            [(b':OUTP1:LOAD infinity', None)],
+    ) as inst:
+        inst.channel_1.load = 'infinity'

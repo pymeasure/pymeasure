@@ -42,6 +42,10 @@ class VoltageChannel(RigolGeneratorChannel):
     "KAISER", "ROUNDPM", "SINC", "NEGRAMP", "ATTALT", "AMPALT", "STAIRDN", "STAIRUP",
     "STAIRUD", "CPULSE", "PPULSE", "NPULSE", "TRAPEZIA"}
 
+    pulse_width_values = (16e-9, 1e6)
+
+    square_period_values = (40e-9, 1e6)
+
     high_impedance = Channel.setting(
         ":OUTP{ch}:IMP %s",
         """Control the output impedance to be HighZ.
