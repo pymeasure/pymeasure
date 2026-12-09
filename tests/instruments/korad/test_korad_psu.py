@@ -31,6 +31,7 @@ from pymeasure.instruments.korad import (
     KA6005P,
     KD3005P,
     KD6005P,
+    KoradPSU,
     KoradStatus,
 )
 from pymeasure.test import expected_protocol
@@ -43,9 +44,13 @@ def test_id():
         assert inst.id == "KORAD KA3005P V6.1 SN:01680208"
 
 
-def test_name():
-    with expected_protocol(KA6003P, [], write_delay=0) as inst:
-        assert inst.name == "Korad KA6003P power supply"
+@pytest.mark.parametrize("cls, name", [
+    (KA6003P, "Korad KA6003P power supply"),
+    (KoradPSU, "Korad power supply"),
+])
+def test_name(cls, name):
+    with expected_protocol(cls, [], write_delay=0) as inst:
+        assert inst.name == name
 
 
 def test_voltage_setpoint():
@@ -122,7 +127,7 @@ def test_status():
         status = inst.status
         assert isinstance(status, KoradStatus)
         assert status == KoradStatus.OUTPUT | KoradStatus.BEEP | KoradStatus.CONSTANT_VOLTAGE
-        assert KoradStatus.OCP not in status
+        assert KoradStatus.OVER_CURRENT_PROTECTION not in status
 
 
 def test_status_keeps_unnamed_bits():
@@ -151,7 +156,12 @@ def test_is_constant_voltage(reply, cv):
 
 
 @pytest.mark.parametrize(
-    "prop, cmd", [("ocp_enabled", "OCP"), ("ovp_enabled", "OVP"), ("beep_enabled", "BEEP")]
+    "prop, cmd",
+    [
+        ("over_current_protection_enabled", "OCP"),
+        ("over_voltage_protection_enabled", "OVP"),
+        ("beep_enabled", "BEEP"),
+    ],
 )
 @pytest.mark.parametrize("enabled", [True, False])
 def test_switches_set(prop, cmd, enabled):
@@ -162,8 +172,8 @@ def test_switches_set(prop, cmd, enabled):
 @pytest.mark.parametrize(
     "prop, bit",
     [
-        ("ocp_enabled", KoradStatus.OCP),
-        ("ovp_enabled", KoradStatus.OVP),
+        ("over_current_protection_enabled", KoradStatus.OVER_CURRENT_PROTECTION),
+        ("over_voltage_protection_enabled", KoradStatus.OVER_VOLTAGE_PROTECTION),
         ("beep_enabled", KoradStatus.BEEP),
     ],
 )

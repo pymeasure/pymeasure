@@ -26,7 +26,7 @@ import logging
 import time
 from enum import IntFlag
 
-from pymeasure.instruments import Instrument
+from pymeasure.instruments import AdapterType, Instrument
 from pymeasure.instruments.validators import strict_discrete_set, strict_range
 
 log = logging.getLogger(__name__)
@@ -38,15 +38,15 @@ class KoradStatus(IntFlag):
 
     Bits 1 to 3 are used by dual channel models (mode of channel 2, tracking) and are not named.
     All named bits were verified with a KA3005P, firmware V6.1.
-    According to the sigrok driver, some Velleman models report the OVP bit
+    According to the sigrok driver, some Velleman models report the over voltage protection bit
     only while the output is enabled.
     """
 
     CONSTANT_VOLTAGE = 0x01  #: Set in constant voltage mode, cleared in constant current mode.
     BEEP = 0x10  #: Key beeper enabled.
-    OCP = 0x20  #: Over current protection enabled.
+    OVER_CURRENT_PROTECTION = 0x20  #: Over current protection enabled.
     OUTPUT = 0x40  #: Output enabled.
-    OVP = 0x80  #: Over voltage protection enabled.
+    OVER_VOLTAGE_PROTECTION = 0x80  #: Over voltage protection enabled.
 
 
 class KoradPSU(Instrument):
@@ -64,7 +64,8 @@ class KoradPSU(Instrument):
     hence a minimum delay of :attr:`write_delay` seconds is kept between two commands.
 
     :param adapter: pyvisa resource name (e.g. ``"ASRL/dev/ttyACM0::INSTR"``) or adapter instance
-    :param name: The name of the instrument.
+    :param name: The name of the instrument, by default "Korad <model> power supply" for the
+        model classes and "Korad power supply" for this base class.
     :param write_delay: Minimum time in seconds between two consecutive commands
         (same concept as in :class:`~pymeasure.instruments.eurotest.EurotestHPP120256`).
     :param kwargs: Any valid keyword argument for :class:`~pymeasure.instruments.Instrument`
@@ -89,15 +90,18 @@ class KoradPSU(Instrument):
 
     def __init__(
         self,
-        adapter,
+        adapter: AdapterType,
         name: str | None = None,
         write_delay: float = 0.05,
         **kwargs,
     ):
+        if name is None:
+            model = "" if type(self) is KoradPSU else f" {type(self).__name__}"
+            name = f"Korad{model} power supply"
         kwargs.setdefault("timeout", 500)
         super().__init__(
             adapter,
-            name or f"Korad {type(self).__name__} power supply",
+            name,
             write_termination="",
             read_termination="",
             asrl={"baud_rate": 9600},
@@ -220,7 +224,7 @@ class KoradPSU(Instrument):
         values_kwargs={"reply_length": 1, "as_byte": True},
     )
 
-    ocp_enabled = Instrument.control(
+    over_current_protection_enabled = Instrument.control(
         "STATUS?",
         "OCP%d",
         """Control the over current protection: if enabled (True), the output switches off
@@ -228,12 +232,12 @@ class KoradPSU(Instrument):
         validator=strict_discrete_set,
         values=[True, False],
         cast=int,
-        get_process=lambda v: KoradStatus.OCP in KoradStatus(v),
+        get_process=lambda v: KoradStatus.OVER_CURRENT_PROTECTION in KoradStatus(v),
         set_process=int,
         values_kwargs={"reply_length": 1, "as_byte": True},
     )
 
-    ovp_enabled = Instrument.control(
+    over_voltage_protection_enabled = Instrument.control(
         "STATUS?",
         "OVP%d",
         """Control the over voltage protection: if enabled (True), the output switches off
@@ -241,7 +245,7 @@ class KoradPSU(Instrument):
         validator=strict_discrete_set,
         values=[True, False],
         cast=int,
-        get_process=lambda v: KoradStatus.OVP in KoradStatus(v),
+        get_process=lambda v: KoradStatus.OVER_VOLTAGE_PROTECTION in KoradStatus(v),
         set_process=int,
         values_kwargs={"reply_length": 1, "as_byte": True},
     )
