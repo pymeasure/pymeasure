@@ -24,18 +24,15 @@
 
 from __future__ import annotations
 
-from typing import Any
 from unittest.mock import Mock
 
 import pytest
 
-from pymeasure.instruments.common_base import InstrumentProperty
-from pymeasure.instruments.keithley import (
+from pymeasure.instruments.keithley import KeithleyDMM7510
+from pymeasure.instruments.keithley.keithleydmm7510 import (
     DMM7510MeasurementError,
     DMM7510SCPIError,
-    KeithleyDMM7510,
 )
-from pymeasure.instruments.keithley.keithleydmm7510 import _DMM7510Property
 from pymeasure.test import expected_protocol
 
 
@@ -108,89 +105,16 @@ def test_constructor_is_silent_and_does_not_change_scpi_mode():
         ("current_range", "Control expected DC current magnitude"),
         ("four_wire_resistance_range", "Control expected four-wire resistance magnitude"),
         ("voltage_nplc", "Control DC voltage integration"),
+        ("voltage_autozero_enabled", "Control whether DC voltage autozero is enabled"),
+        ("display_brightness", "Control display brightness in percent"),
         ("current_nplc", "Control DC current integration"),
         ("resistance_nplc", "Control two-wire resistance integration"),
         ("four_wire_resistance_nplc", "Control four-wire resistance integration"),
         ("reading_count", "Control reading count"),
     ],
 )
-def test_property_docs_are_specific_on_all_supported_python_versions(property_name, doc_prefix):
-    prop = getattr(KeithleyDMM7510, property_name)
-    assert isinstance(prop, InstrumentProperty)
-    assert prop.__doc__ is not None
-    assert prop.__doc__ != InstrumentProperty.__doc__
-    assert prop.__doc__.startswith(doc_prefix)
-
-
-def test_property_constructor_preserves_standard_arguments_and_infers_getter_doc():
-    def getter(instance: Any) -> int:
-        """Get the downstream test value."""
-        return instance._value
-
-    def setter(instance: Any, value: int) -> None:
-        instance._value = value
-
-    def deleter(instance: Any) -> None:
-        del instance._value
-
-    def replacement(instance: Any) -> int:
-        """Get the replacement test value."""
-        return 8
-
-    prop = _DMM7510Property(getter, setter, deleter)
-
-    assert prop.fget is getter
-    assert prop.fset is setter
-    assert prop.fdel is deleter
-    assert prop.__doc__ == "Get the downstream test value."
-    assert prop.getter(replacement).__doc__ == "Get the replacement test value."
-
-    explicit_prop = _DMM7510Property(
-        fget=getter,
-        fset=setter,
-        fdel=deleter,
-        doc="Control the explicit downstream test value.",
-    )
-    assert explicit_prop.__doc__ == "Control the explicit downstream test value."
-    assert _DMM7510Property().__doc__ is None
-
-    class Holder:
-        value = prop
-
-    holder = Holder()
-    holder.value = 7
-    assert holder.value == 7
-    del holder.value
-    assert not hasattr(holder, "_value")
-
-
-def test_downstream_property_decorators_clone_accessors_and_retain_doc():
-    class DownstreamDMM7510(KeithleyDMM7510):
-        @KeithleyDMM7510.function.getter
-        def function(self):
-            """Control the downstream test function."""
-            return "DCV"
-
-        @function.setter
-        def function(self, value):
-            self._downstream_function = value
-
-        @function.deleter
-        def function(self):
-            self._downstream_function = None
-
-    prop = DownstreamDMM7510.function
-    assert isinstance(prop, _DMM7510Property)
-    assert prop.__doc__ == KeithleyDMM7510.function.__doc__
-    assert prop.__doc__ is not None
-    assert prop.__doc__.startswith("Control the active function")
-
-    with expected_protocol(DownstreamDMM7510, []) as instrument:
-        assert instrument.function == "DCV"
-        instrument.function = "DCI"
-        assert instrument._downstream_function == "DCI"
-        del instrument.function
-        assert instrument._downstream_function is None
+def test_property_docstring_describes_the_setting(property_name, doc_prefix):
+    assert getattr(KeithleyDMM7510, property_name).__doc__.startswith(doc_prefix)
 
 
 def test_function_property_maps_native_function_names():
@@ -333,6 +257,21 @@ def test_voltage_range_property_preserves_expected_magnitude_precision():
         ],
     ) as instrument:
         instrument.voltage_range = 10.000001
+
+
+@pytest.mark.parametrize(
+    ("value", "error_type"),
+    [
+        (True, TypeError),
+        ("10", TypeError),
+        (float("nan"), ValueError),
+        (float("inf"), ValueError),
+        (1001, ValueError),
+    ],
+)
+def test_voltage_range_property_rejects_invalid_values_before_io(value, error_type):
+    with expected_protocol(KeithleyDMM7510, []) as instrument, pytest.raises(error_type):
+        instrument.voltage_range = value
 
 
 @pytest.mark.parametrize(
@@ -557,11 +496,48 @@ def test_boolean_autozero_property_uses_function_specific_command():
         instrument.current_autozero_enabled = True
 
 
-def test_boolean_configuration_property_rejects_integer_before_io():
+@pytest.mark.parametrize("value", [0, 1])
+def test_boolean_configuration_property_rejects_integer_before_io(value):
     with expected_protocol(KeithleyDMM7510, []) as instrument, pytest.raises(
         TypeError, match="bool values"
     ):
-        instrument.voltage_autorange = 1
+        instrument.voltage_autorange = value
+
+
+@pytest.mark.parametrize(
+    ("brightness", "scpi_state"),
+    [
+        (0, b"OFF"),
+        (25, b"ON25"),
+        (50, b"ON50"),
+        (75, b"ON75"),
+        (100, b"ON100"),
+        (-1, b"BLACKOUT"),
+    ],
+)
+class TestDisplayBrightness:
+    def test_set_sends_the_native_state(self, brightness, scpi_state):
+        with expected_protocol(
+            KeithleyDMM7510,
+            [(b":DISP:LIGHT:STAT " + scpi_state, None), _error_ok()],
+        ) as instrument:
+            instrument.display_brightness = brightness
+
+    def test_get_returns_the_numeric_state(self, brightness, scpi_state):
+        with expected_protocol(
+            KeithleyDMM7510,
+            [(b":DISP:LIGHT:STAT?", scpi_state), _error_ok()],
+        ) as instrument:
+            assert instrument.display_brightness == brightness
+
+
+@pytest.mark.parametrize(
+    ("value", "error_type"),
+    [(30, ValueError), (-2, ValueError), (False, TypeError), ("ON50", TypeError)],
+)
+def test_display_brightness_rejects_invalid_values_before_io(value, error_type):
+    with expected_protocol(KeithleyDMM7510, []) as instrument, pytest.raises(error_type):
+        instrument.display_brightness = value
 
 
 def test_reading_count_property_checks_capacity_before_writing():
@@ -918,7 +894,7 @@ def test_scpi_error_is_actionable_and_drained():
             _error_ok(),
         ],
     ) as instrument, pytest.raises(DMM7510SCPIError, match="-113: Undefined header"):
-        instrument.display_brightness = "ON50"
+        instrument.display_brightness = 50
 
 
 def test_scpi_error_disarms_pending_command_trigger_and_preserves_error():
@@ -980,72 +956,44 @@ def test_property_query_transport_error_disarms_pending_acquisition():
     assert instrument._pending_mode is None
 
 
-def test_nplc_write_transport_error_disarms_and_preserves_error_when_cleanup_fails():
-    pairs = _arm_protocol()
-    pairs.extend([
-        (b":SENS:VOLT:NPLC 1.5", None),
-        (b":ABOR", None),
-        (b":SENS:TRIG:MEAS:STIM NONE", None),
+class TestPendingAcquisitionWriteFailure:
+    @pytest.fixture(params=[
+        pytest.param(("voltage_nplc", 1.5, ":SENS:VOLT:NPLC 1.5", True), id="nplc"),
+        pytest.param(("display_brightness", 50, ":DISP:LIGHT:STAT ON50", False), id="display"),
     ])
-    original_error = OSError("NPLC transport failed")
-    cleanup_error = OSError("abort cleanup failed")
-    with expected_protocol(KeithleyDMM7510, pairs) as instrument:
-        instrument.arm(2)
-        protocol_write = instrument.adapter.write
-        attempted = []
+    def failed_write(self, request):
+        property_name, value, write_command, abort_fails = request.param
+        pairs = _arm_protocol()
+        pairs.extend([
+            (write_command.encode(), None),
+            (b":ABOR", None),
+            (b":SENS:TRIG:MEAS:STIM NONE", None),
+        ])
+        if not abort_fails:
+            pairs.append(_error_ok())
 
-        def fail_writes(command, **kwargs):
-            attempted.append(command)
-            protocol_write(command, **kwargs)
-            if command == ":SENS:VOLT:NPLC 1.5":
-                raise original_error
-            if command == ":ABOR":
-                raise cleanup_error
+        original_error = OSError(f"{property_name} transport failed")
+        with expected_protocol(KeithleyDMM7510, pairs) as instrument:
+            instrument.arm(2)
+            protocol_write = instrument.adapter.write
 
-        instrument.adapter.write = fail_writes
-        with pytest.raises(OSError) as error:
-            instrument.voltage_nplc = 1.5
+            def fail_writes(command, **kwargs):
+                protocol_write(command, **kwargs)
+                if command == write_command:
+                    raise original_error
+                if abort_fails and command == ":ABOR":
+                    raise OSError("abort cleanup failed")
 
-        assert error.value is original_error
-        assert attempted == [
-            ":SENS:VOLT:NPLC 1.5",
-            ":ABOR",
-            ":SENS:TRIG:MEAS:STIM NONE",
-        ]
-        assert instrument._pending_count is None
-        assert instrument._pending_mode is None
+            instrument.adapter.write = fail_writes
+            with pytest.raises(OSError) as error:
+                setattr(instrument, property_name, value)
 
+        return instrument, original_error, error.value
 
-def test_control_property_write_transport_error_disarms_pending_acquisition():
-    pairs = _arm_protocol()
-    pairs.extend([
-        (b":DISP:LIGHT:STAT ON50", None),
-        (b":ABOR", None),
-        (b":SENS:TRIG:MEAS:STIM NONE", None),
-        _error_ok(),
-    ])
-    original_error = OSError("display transport failed")
-    with expected_protocol(KeithleyDMM7510, pairs) as instrument:
-        instrument.arm(2)
-        protocol_write = instrument.adapter.write
-        attempted = []
+    def test_raises_the_original_transport_error(self, failed_write):
+        _, original_error, raised_error = failed_write
+        assert raised_error is original_error
 
-        def fail_display_write(command, **kwargs):
-            attempted.append(command)
-            protocol_write(command, **kwargs)
-            if command == ":DISP:LIGHT:STAT ON50":
-                raise original_error
-
-        instrument.adapter.write = fail_display_write
-        with pytest.raises(OSError) as error:
-            instrument.display_brightness = "ON50"
-
-        assert error.value is original_error
-        assert attempted == [
-            ":DISP:LIGHT:STAT ON50",
-            ":ABOR",
-            ":SENS:TRIG:MEAS:STIM NONE",
-            ":SYST:ERR:NEXT?",
-        ]
-        assert instrument._pending_count is None
-        assert instrument._pending_mode is None
+    def test_clears_pending_acquisition_state(self, failed_write):
+        instrument, _, _ = failed_write
+        assert (instrument._pending_mode, instrument._pending_count) == (None, None)

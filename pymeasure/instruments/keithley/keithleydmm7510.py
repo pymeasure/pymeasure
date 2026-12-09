@@ -31,11 +31,11 @@ import numbers
 import time
 from collections.abc import Callable
 from types import TracebackType
-from typing import Any, Literal, TypeVar, overload
+from typing import Any, Literal
 
 from pymeasure.instruments import Instrument, SCPIMixin
 from pymeasure.instruments.common_base import InstrumentProperty
-from pymeasure.instruments.validators import strict_discrete_set
+from pymeasure.instruments.validators import strict_discrete_set, strict_range
 
 log = logging.getLogger(__name__)
 log.addHandler(logging.NullHandler())
@@ -133,15 +133,7 @@ def _validate_finite_number(value: Any, name: str) -> float:
 
 
 def _validate_range(value: Any, bounds: tuple[float, float]) -> float:
-    result = _validate_finite_number(value, "range")
-    low, high = bounds
-    if not low <= result <= high:
-        raise ValueError(f"range must be from {low:g} through {high:g}; got {value!r}.")
-    return result
-
-
-def _range_validator(value: Any, bounds: tuple[float, float]) -> float:
-    return _validate_range(value, bounds)
+    return strict_range(_validate_finite_number(value, "range"), bounds)
 
 
 def _format_number(value: float) -> str:
@@ -166,106 +158,13 @@ def _validate_count(value: Any) -> int:
     number = float(value)
     if not math.isfinite(number) or not number.is_integer():
         raise ValueError("count must be a finite positive integer.")
-    count = int(number)
-    if not 1 <= count <= _MAX_COUNT:
-        raise ValueError(f"count must be from 1 through {_MAX_COUNT}.")
-    return count
+    return strict_range(int(number), (1, _MAX_COUNT))
 
 
 def _validate_bool(value: Any, name: str) -> bool:
     if not isinstance(value, bool):
         raise TypeError(f"{name} must be bool.")
     return value
-
-
-_T = TypeVar("_T")
-
-
-class _DMM7510Property(InstrumentProperty[_T]):
-    """Define a DMM7510 property whose instance docstring works on Python 3.10."""
-
-    @overload
-    def __init__(
-        self,
-        fget: Callable[[Any], _T],
-        fset: Callable[[Any, _T], None] | None = None,
-        fdel: Callable[[Any], None] | None = None,
-        doc: str | None = None,
-    ) -> None: ...
-
-    @overload
-    def __init__(
-        self,
-        fget: None = None,
-        fset: Callable[[Any, _T], None] | None = None,
-        fdel: Callable[[Any], None] | None = None,
-        doc: str | None = None,
-    ) -> None: ...
-
-    def __init__(
-        self,
-        fget: Callable[[Any], _T] | None = None,
-        fset: Callable[[Any, _T], None] | None = None,
-        fdel: Callable[[Any], None] | None = None,
-        doc: str | None = None,
-    ) -> None:
-        self._explicit_doc = doc is not None
-        if not self._explicit_doc and fget is not None:
-            doc = getattr(fget, "__doc__", None)
-        super().__init__(fget, fset, fdel, doc)
-        # Python 3.10 property subclasses keep their class docstring even when a
-        # different doc argument is supplied, so apply the instance doc explicitly.
-        self.__doc__ = doc
-
-    def getter(self, fget: Callable[[Any], Any], /) -> _DMM7510Property[Any]:
-        doc = self.__doc__ if self._explicit_doc else None
-        return type(self)(fget, self.fset, self.fdel, doc)
-
-    def setter(self, fset: Callable[[Any, Any], None], /) -> _DMM7510Property[Any]:
-        doc = self.__doc__ if self._explicit_doc else None
-        return type(self)(self.fget, fset, self.fdel, doc)
-
-    def deleter(self, fdel: Callable[[Any], None], /) -> _DMM7510Property[Any]:
-        doc = self.__doc__ if self._explicit_doc else None
-        return type(self)(self.fget, self.fset, fdel, doc)
-
-
-class _LoggedExceptionSuppressor:
-    def __init__(self, message: str) -> None:
-        self.message = message
-
-    def __enter__(self) -> None:
-        return None
-
-    def __exit__(
-        self,
-        exc_type: type[BaseException] | None,
-        exc_value: BaseException | None,
-        traceback: TracebackType | None,
-    ) -> bool:
-        if isinstance(exc_value, Exception):
-            log.warning("%s: %s", self.message, exc_value)
-            return True
-        return False
-
-
-class _CaptureException:
-    def __init__(self) -> None:
-        self.exception: Exception | None = None
-
-    def __enter__(self) -> None:
-        return None
-
-    def __exit__(
-        self,
-        exc_type: type[BaseException] | None,
-        exc_value: BaseException | None,
-        traceback: TracebackType | None,
-    ) -> bool:
-        if isinstance(exc_value, Exception):
-            self.exception = exc_value
-            return True
-        return False
 
 
 class _CleanupOnFailure:
@@ -281,29 +180,196 @@ class _CleanupOnFailure:
         exc_value: BaseException | None,
         traceback: TracebackType | None,
     ) -> Literal[False]:
-        if exc_type is not None:
-            with _LoggedExceptionSuppressor("DMM7510 acquisition cleanup failed"):
-                self.instrument._cleanup_after_error()
+        if exc_value is not None:
+            self.instrument._cleanup_after_error()
         return False
 
 
 class KeithleyDMM7510(SCPIMixin, Instrument):
     """Control a Keithley DMM7510 using its native SCPI command set.
 
-    The instrument must already be in native SCPI mode. Construction does not
-    change its command set or issue identification, reset, or setup commands.
+    The instrument must already be in native SCPI mode.
+    Construction opens the connection and defers identification, reset, and configuration
+    to explicit calls.
+
+    The ``function`` getter accepts complete ``:SENS:FUNC?`` replies.
+    ``VOLT`` and ``VOLT:DC`` map to ``DCV``.
+    ``CURR`` and ``CURR:DC`` map to ``DCI``.
+    ``FREQ`` and ``FREQ:VOLT`` map to ``FREQ``.
+    ``PER`` and ``PER:VOLT`` map to ``PER``.
+    ``RES``, ``FRES``, ``CONT``, and ``DIOD`` map to the same-named functions.
+    An unsupported or truncated reply raises
+    :class:`~pymeasure.instruments.keithley.keithleydmm7510.DMM7510MeasurementError`.
+
+    .. rubric:: Configuration
+
+    Use :meth:`~pymeasure.instruments.keithley.KeithleyDMM7510.configure` with
+    ``DCV``, ``DCI``, ``RES``, ``FRES``, ``FREQ``, ``PER``, ``CONT``, or ``DIOD``.
+    ``CONT`` returns a numeric resistance reading and ``DIOD`` returns a numeric
+    voltage reading.
+    Apply a continuity threshold in application code if needed.
+
+    The ``voltage_range``, ``current_range``, ``resistance_range``, and
+    ``four_wire_resistance_range`` properties take expected magnitudes in V, A, or Ω.
+    The DMM7510 selects the next sufficient fixed range, so read-back can differ
+    from the requested magnitude.
+    Their corresponding autorange properties are ``voltage_autorange``,
+    ``current_autorange``, ``resistance_autorange``, and
+    ``four_wire_resistance_autorange``.
+    The frequency and period threshold autorange properties are
+    ``frequency_threshold_autorange`` and ``period_threshold_autorange``.
+
+    For ``FREQ`` and ``PER``, ``range_`` and the
+    ``frequency_threshold_range`` and ``period_threshold_range`` properties specify
+    the expected input voltage from 0.1 V to 700 V.
+
+    ``voltage_nplc``, ``current_nplc``, ``resistance_nplc``, and
+    ``four_wire_resistance_nplc`` use power-line cycles from 0.0005 to 12 at 50 Hz
+    or 0.0005 to 15 at 60 Hz.
+    Values above 12 first query ``SYST:LFR?`` and are accepted only when the reply
+    identifies 60 Hz.
+    ``voltage_autozero_enabled``, ``current_autozero_enabled``,
+    ``resistance_autozero_enabled``, and ``four_wire_resistance_autozero_enabled``
+    control automatic reference updates for their named functions.
+    ``configure(..., autozero="ONCE")`` performs a one-shot update and synchronizes
+    it before applying NPLC.
+    Fetch or abort a pending acquisition before changing the measurement function.
+
+    ``four_wire_offset_compensation`` accepts ``OFF``, ``ON``, or ``AUTO``.
+    ``ON`` is limited to ranges through 100 kΩ.
+    ``dry_circuit_enabled`` is available from 1 Ω through 10 kΩ and enables offset
+    compensation on the instrument.
+
+    ``terminal_selection`` is read-only because changing terminals requires the
+    front-panel TERMINALS button.
+    The 10 A current range requires REAR terminals.
+    FRONT terminals support at most 3 A.
+    With REAR terminals, current autoranging still tops out at 3 A.
+    ``reading_buffer_count`` and ``reading_buffer_capacity`` report the current
+    defbuffer1 values without assuming its capacity.
+    ``reading_count`` controls ``SENS:COUN`` and is limited by the current buffer
+    capacity.
+
+    .. rubric:: Single and grouped readings
+
+    ``measure()`` returns one float.
+    ``acquire(count, timeout=...)`` returns a list, including a one-element list
+    when ``count`` is 1.
+    Counts are positive integer samples, limited to 1,000,000 and the instrument's
+    queried defbuffer1 capacity.
+    The timeout is in seconds.
+    Each helper aborts any prior trigger model, disables a previous command
+    stimulus, selects and clears defbuffer1, and replaces its acquisition settings.
+    The driver reads all requested samples from the buffer.
+    Partial or excess data raises ``DMM7510MeasurementError``.
+
+    .. code-block:: python
+
+        from pymeasure.instruments.keithley import KeithleyDMM7510
+
+        meter = KeithleyDMM7510("TCPIP::instrument-host::inst0::INSTR")
+        try:
+            meter.configure("DCV", range_=10.0, nplc=1.0)
+            one_reading = meter.measure()
+            group = meter.acquire(8, timeout=5.0)
+        finally:
+            meter.adapter.close()
+
+    .. rubric:: SimpleLoop acquisition
+
+    ``initiate(count, delay=...)`` configures the documented SimpleLoop trigger
+    model and starts it.
+    The SimpleLoop count sets the number of iterations.
+    The driver sets ``SENS:COUN`` to 1 for one sample per iteration.
+    Delay is in seconds and must be zero or between 167 ns and 10,000 s.
+    ``fetch(timeout=...)`` waits for the trigger model to reach IDLE and returns the
+    full list.
+    ``fetch()`` requires a pending acquisition and raises ``DMM7510MeasurementError`` otherwise.
+
+    .. code-block:: python
+
+        from pymeasure.instruments.keithley import KeithleyDMM7510
+
+        meter = KeithleyDMM7510("TCPIP::instrument-host::inst0::INSTR")
+        try:
+            meter.configure("DCV")
+            meter.initiate(100, delay=0.001)
+            samples = meter.fetch(timeout=10.0)
+        finally:
+            meter.adapter.close()
+
+    .. rubric:: Command-triggered burst
+
+    ``arm(count)`` prepares one command-triggered burst by setting
+    ``DISP:BUFF:ACT``, ``SENS:COUN``, and the ``COMM`` measurement stimulus.
+    Call ``trigger()`` once for that burst, then call ``fetch(timeout=...)``.
+    The DMM7510 can latch an additional burst if it receives a second trigger while
+    the first group is running.
+
+    .. code-block:: python
+
+        from pymeasure.instruments.keithley import KeithleyDMM7510
+
+        meter = KeithleyDMM7510("TCPIP::instrument-host::inst0::INSTR")
+        try:
+            meter.configure("DCV")
+            meter.arm(4)
+            meter.trigger()
+            triggered_samples = meter.fetch(timeout=10.0)
+        finally:
+            meter.adapter.close()
+
+    Acquisition helpers own the contents and settings of defbuffer1 while they run.
+    Use a single controlling session and send triggers through the driver while they run.
+    Call ``clear_buffer()`` to abort pending work and explicitly clear defbuffer1.
+
+    The driver waits 0.2 s after setting NPLC to give the instrument time to accept
+    the next command.
+
+    :param adapter: A VISA resource name, GPIB address, or adapter instance.
+    :param name: Display name for the instrument.
+    :param kwargs: Options for a VISA connection.
     """
 
-    function: InstrumentProperty[str] = _DMM7510Property(
-        fget=lambda self: self._get_function(),
-        fset=lambda self, value: self._set_function(value),
-        doc="""Control the active function: DCV, DCI, RES, FRES, FREQ, PER, CONT, or DIOD.""",
-    )
+    def __init__(
+        self,
+        adapter: Any,
+        name: str = "Keithley DMM7510 7½ Digit Multimeter",
+        **kwargs: Any,
+    ) -> None:
+        super().__init__(adapter, name, **kwargs)
+        self._pending_count: int | None = None
+        self._pending_mode: str | None = None
 
-    line_frequency: InstrumentProperty[float] = _DMM7510Property(
-        fget=lambda self: self._query_float_property(":SYST:LFR?"),
-        doc="""Get the detected power-line frequency in Hz.""",
-    )
+    @property
+    def function(self) -> str:
+        """Control the active function: DCV, DCI, RES, FRES, FREQ, PER, CONT, or DIOD."""
+        with _CleanupOnFailure(self):
+            response = self.ask(":SENS:FUNC?")
+            self.check_get_errors()
+            function_key = _FUNCTION_REPLIES.get(_strip_reply(response))
+            if function_key is not None:
+                return function_key
+            raise DMM7510MeasurementError(
+                f"Unsupported DMM7510 function response: {response!r}."
+            )
+
+    @function.setter
+    def function(self, value: str) -> None:
+        function_key = self._validate_function(value)
+        if self._pending_mode is not None:
+            raise DMM7510MeasurementError(
+                "A DMM7510 acquisition is pending; fetch it or abort it before "
+                "changing the function."
+            )
+        with _CleanupOnFailure(self):
+            self.write(f':SENS:FUNC "{FUNCTION_PATHS[function_key]}"')
+            self.check_set_errors()
+
+    @property
+    def line_frequency(self) -> float:
+        """Get the detected power-line frequency in Hz."""
+        return self._query_float_property(":SYST:LFR?")
 
     voltage_autorange: InstrumentProperty[bool] = Instrument.control(
         ":SENS:VOLT:RANG:AUTO?",
@@ -322,7 +388,7 @@ class KeithleyDMM7510(SCPIMixin, Instrument):
         ":SENS:VOLT:RANG:AUTO OFF;:SENS:VOLT:RANG %s",
         """Control expected DC voltage magnitude in V (0.1 to 1000). The DMM7510
         selects the next sufficient fixed range, so read-back can differ.""",
-        validator=_range_validator,
+        validator=_validate_range,
         values=_RANGE_LIMITS["DCV"],
         set_process=_format_number,
         cast=str,
@@ -359,7 +425,7 @@ class KeithleyDMM7510(SCPIMixin, Instrument):
         ":SENS:RES:RANG:AUTO OFF;:SENS:RES:RANG %s",
         """Control expected two-wire resistance magnitude in ohms (10 to 1 GΩ).
         The DMM7510 selects the next sufficient fixed range.""",
-        validator=_range_validator,
+        validator=_validate_range,
         values=_RANGE_LIMITS["RES"],
         set_process=_format_number,
         cast=str,
@@ -383,7 +449,7 @@ class KeithleyDMM7510(SCPIMixin, Instrument):
     voltage_autozero_enabled: InstrumentProperty[bool] = Instrument.control(
         ":SENS:VOLT:AZER:STAT?",
         ":SENS:VOLT:AZER:STAT %s",
-        """Control DC voltage autozero with a bool.""",
+        """Control whether DC voltage autozero is enabled.""",
         validator=_validate_boolean_property,
         values=_boolean_mapping(),
         map_values=True,
@@ -429,12 +495,26 @@ class KeithleyDMM7510(SCPIMixin, Instrument):
         check_set_errors=True,
     )
 
-    four_wire_offset_compensation: InstrumentProperty[str] = _DMM7510Property(
-        fget=lambda self: self._query_offset_compensation(),
-        fset=lambda self, value: self._set_offset_compensation(value),
-        doc="""Control four-wire offset compensation: OFF, ON, or AUTO. ON is unavailable
-        above 100 kΩ; dry circuit enables offset compensation.""",
-    )
+    @property
+    def four_wire_offset_compensation(self) -> str:
+        """Control four-wire offset compensation (OFF, ON, or AUTO).
+
+        ON is limited to ranges through 100 kΩ.
+        Dry circuit enables offset compensation.
+        """
+        return self._query_offset_compensation()
+
+    @four_wire_offset_compensation.setter
+    def four_wire_offset_compensation(self, value: str) -> None:
+        if not isinstance(value, str) or value.strip().upper() not in {"OFF", "ON", "AUTO"}:
+            raise ValueError("four_wire_offset_compensation must be OFF, ON, or AUTO.")
+        option = value.strip().upper()
+        if option == "ON" and self._get_range("FRES") > 100_000:
+            raise ValueError(
+                "Four-wire offset compensation ON is limited to ranges through 100 kΩ."
+            )
+        self.write(f":SENS:FRES:OCOM {option}")
+        self._raise_queued_errors()
 
     frequency_threshold_autorange: InstrumentProperty[bool] = Instrument.control(
         ":SENS:FREQ:THR:RANG:AUTO?",
@@ -453,7 +533,7 @@ class KeithleyDMM7510(SCPIMixin, Instrument):
         ":SENS:FREQ:THR:RANG:AUTO OFF;:SENS:FREQ:THR:RANG %s",
         """Control expected frequency input voltage in V (0.1 to 700), not frequency.
         The DMM7510 selects the next sufficient threshold range.""",
-        validator=_range_validator,
+        validator=_validate_range,
         values=_RANGE_LIMITS["FREQ"],
         set_process=_format_number,
         cast=str,
@@ -478,7 +558,7 @@ class KeithleyDMM7510(SCPIMixin, Instrument):
         ":SENS:PER:THR:RANG:AUTO OFF;:SENS:PER:THR:RANG %s",
         """Control expected period input voltage in V (0.1 to 700), not period.
         The DMM7510 selects the next sufficient threshold range.""",
-        validator=_range_validator,
+        validator=_validate_range,
         values=_RANGE_LIMITS["PER"],
         set_process=_format_number,
         cast=str,
@@ -487,100 +567,139 @@ class KeithleyDMM7510(SCPIMixin, Instrument):
         check_set_errors=True,
     )
 
-    dry_circuit_enabled: InstrumentProperty[bool] = _DMM7510Property(
-        fget=lambda self: self._get_on_off_property(":SENS:FRES:DCIR?"),
-        fset=lambda self, value: self._set_dry_circuit(value),
-        doc="""Control four-wire dry circuit. It limits open-circuit voltage below 20 mV
-        and is available for 1 Ω to 10 kΩ ranges.""",
-    )
-    display_brightness: InstrumentProperty[str] = Instrument.control(
+    @property
+    def dry_circuit_enabled(self) -> bool:
+        """Control four-wire dry circuit. It limits open-circuit voltage below 20 mV
+        and is available for 1 Ω to 10 kΩ ranges."""
+        return self._query_on_off(":SENS:FRES:DCIR?")
+
+    @dry_circuit_enabled.setter
+    def dry_circuit_enabled(self, value: bool) -> None:
+        enabled = _validate_bool(value, "dry_circuit_enabled")
+        if enabled and self._get_range("FRES") > 10_000:
+            raise ValueError("Four-wire dry circuit is limited to ranges through 10 kΩ.")
+        self.write(f":SENS:FRES:DCIR {'ON' if enabled else 'OFF'}")
+        self._raise_queued_errors()
+
+    display_brightness: InstrumentProperty[int] = Instrument.control(
         ":DISP:LIGHT:STAT?",
         ":DISP:LIGHT:STAT %s",
-        """Control brightness: ON100, ON75, ON50, ON25, OFF, or BLACKOUT.""",
-        validator=strict_discrete_set,
-        values=("ON100", "ON75", "ON50", "ON25", "OFF", "BLACKOUT"),
+        """Control display brightness in percent (0, 25, 50, 75, or 100).
+
+        Set ``0`` to turn off the display.
+        Set ``-1`` to also turn off the key lights and indicators.
+        """,
+        validator=lambda value, values: strict_discrete_set(
+            _validate_finite_number(value, "display_brightness"), values
+        ),
+        values={0: "OFF", 25: "ON25", 50: "ON50", 75: "ON75", 100: "ON100", -1: "BLACKOUT"},
+        map_values=True,
         cast=str,
         get_process=_strip_reply,
         check_get_errors=True,
         check_set_errors=True,
     )
 
-    terminal_selection: InstrumentProperty[str] = _DMM7510Property(
-        fget=lambda self: self._query_terminal_selection(),
-        doc="""Get FRONT or REAR terminal selection; it can only be changed physically.""",
-    )
-    reading_buffer_count: InstrumentProperty[int] = _DMM7510Property(
-        fget=lambda self: self._query_int_property(':TRAC:ACT? "defbuffer1"'),
-        doc="""Get the current number of readings in defbuffer1.""",
-    )
-    reading_buffer_capacity: InstrumentProperty[int] = _DMM7510Property(
-        fget=lambda self: self._query_int_property(':TRAC:POIN? "defbuffer1"'),
-        doc="""Get the current capacity of defbuffer1.""",
-    )
+    @property
+    def terminal_selection(self) -> str:
+        """Get FRONT or REAR terminal selection; it can only be changed physically."""
+        return self._query_terminal_selection()
 
-    current_range: InstrumentProperty[float] = _DMM7510Property(
-        fget=lambda self: self._get_range("CURR"),
-        fset=lambda self, value: self._set_range("DCI", "CURR", value),
-        doc="""Control expected DC current magnitude in A (10 µA to 10 A). The 10 A
+    @property
+    def reading_buffer_count(self) -> int:
+        """Get the current number of readings in defbuffer1."""
+        return self._query_int_property(':TRAC:ACT? "defbuffer1"')
+
+    @property
+    def reading_buffer_capacity(self) -> int:
+        """Get the current capacity of defbuffer1."""
+        return self._query_int_property(':TRAC:POIN? "defbuffer1"')
+
+    @property
+    def current_range(self) -> float:
+        """Control expected DC current magnitude in A (10 µA to 10 A). The 10 A
         range requires REAR terminals; FRONT terminals support at most 3 A. The
-        DMM7510 selects the next sufficient fixed range.""",
-    )
-    four_wire_resistance_range: InstrumentProperty[float] = _DMM7510Property(
-        fget=lambda self: self._get_range("FRES"),
-        fset=lambda self, value: self._set_range("FRES", "FRES", value),
-        doc="""Control expected four-wire resistance magnitude in ohms (1 Ω to 1 GΩ).
+        DMM7510 selects the next sufficient fixed range."""
+        return self._get_range("CURR")
+
+    @current_range.setter
+    def current_range(self, value: float) -> None:
+        self._set_range("DCI", "CURR", value)
+
+    @property
+    def four_wire_resistance_range(self) -> float:
+        """Control expected four-wire resistance magnitude in ohms (1 Ω to 1 GΩ).
         Offset compensation ON is limited to 100 kΩ and dry circuit to 10 kΩ.
-        The DMM7510 selects the next sufficient fixed range.""",
-    )
+        The DMM7510 selects the next sufficient fixed range."""
+        return self._get_range("FRES")
 
-    voltage_nplc: InstrumentProperty[float] = _DMM7510Property(
-        fget=lambda self: self._get_nplc("VOLT"),
-        fset=lambda self, value: self._set_nplc("VOLT", value),
-        doc="""Control DC voltage integration in PLC (0.0005 to 12 at 50 Hz or 15 at
-        60 Hz). Values above 12 first query line frequency.""",
-    )
-    current_nplc: InstrumentProperty[float] = _DMM7510Property(
-        fget=lambda self: self._get_nplc("CURR"),
-        fset=lambda self, value: self._set_nplc("CURR", value),
-        doc="""Control DC current integration in PLC (0.0005 to 12 at 50 Hz or 15 at
-        60 Hz). Values above 12 first query line frequency.""",
-    )
-    resistance_nplc: InstrumentProperty[float] = _DMM7510Property(
-        fget=lambda self: self._get_nplc("RES"),
-        fset=lambda self, value: self._set_nplc("RES", value),
-        doc="""Control two-wire resistance integration in PLC (0.0005 to 12 at 50 Hz or
-        15 at 60 Hz). Values above 12 first query line frequency.""",
-    )
-    four_wire_resistance_nplc: InstrumentProperty[float] = _DMM7510Property(
-        fget=lambda self: self._get_nplc("FRES"),
-        fset=lambda self, value: self._set_nplc("FRES", value),
-        doc="""Control four-wire resistance integration in PLC (0.0005 to 12 at 50 Hz or
-        15 at 60 Hz). Values above 12 first query line frequency.""",
-    )
-    reading_count: InstrumentProperty[int] = _DMM7510Property(
-        fget=lambda self: self._get_reading_count(),
-        fset=lambda self, value: self._set_reading_count(value),
-        doc="""Control reading count from 1 through 1,000,000 and no greater than the
-        current defbuffer1 capacity.""",
-    )
+    @four_wire_resistance_range.setter
+    def four_wire_resistance_range(self, value: float) -> None:
+        self._set_range("FRES", "FRES", value)
 
-    def __init__(
-        self,
-        adapter: Any,
-        name: str = "Keithley DMM7510 7½ Digit Multimeter",
-        **kwargs: Any,
-    ) -> None:
-        super().__init__(adapter, name, **kwargs)
-        self._pending_count: int | None = None
-        self._pending_mode: str | None = None
+    @property
+    def voltage_nplc(self) -> float:
+        """Control DC voltage integration in PLC (0.0005 to 12 at 50 Hz or 15 at
+        60 Hz). Values above 12 first query line frequency."""
+        return self._get_nplc("VOLT")
+
+    @voltage_nplc.setter
+    def voltage_nplc(self, value: float) -> None:
+        self._set_nplc("VOLT", value)
+
+    @property
+    def current_nplc(self) -> float:
+        """Control DC current integration in PLC (0.0005 to 12 at 50 Hz or 15 at
+        60 Hz). Values above 12 first query line frequency."""
+        return self._get_nplc("CURR")
+
+    @current_nplc.setter
+    def current_nplc(self, value: float) -> None:
+        self._set_nplc("CURR", value)
+
+    @property
+    def resistance_nplc(self) -> float:
+        """Control two-wire resistance integration in PLC (0.0005 to 12 at 50 Hz or
+        15 at 60 Hz). Values above 12 first query line frequency."""
+        return self._get_nplc("RES")
+
+    @resistance_nplc.setter
+    def resistance_nplc(self, value: float) -> None:
+        self._set_nplc("RES", value)
+
+    @property
+    def four_wire_resistance_nplc(self) -> float:
+        """Control four-wire resistance integration in PLC (0.0005 to 12 at 50 Hz or
+        15 at 60 Hz). Values above 12 first query line frequency."""
+        return self._get_nplc("FRES")
+
+    @four_wire_resistance_nplc.setter
+    def four_wire_resistance_nplc(self, value: float) -> None:
+        self._set_nplc("FRES", value)
+
+    @property
+    def reading_count(self) -> int:
+        """Control reading count from 1 through 1,000,000 and no greater than the
+        current defbuffer1 capacity."""
+        with _CleanupOnFailure(self):
+            response = self.ask(":SENS:COUN?")
+            self._raise_queued_errors()
+            return _parse_int_reply(response)
+
+    @reading_count.setter
+    def reading_count(self, value: int) -> None:
+        count = _validate_count(value)
+        self._preflight_buffer_capacity(count)
+        self.write(f":SENS:COUN {count}")
+        self._raise_queued_errors()
 
     def write(self, command: str, **kwargs: Any) -> None:
         """Write a command and clean up a pending acquisition if it fails."""
         try:
             super().write(command, **kwargs)
         except Exception:
-            if self._pending_mode is not None:
-                self._cleanup_after_error()
+            # A failed property write exits before the SCPI error check.
+            self._cleanup_after_error()
             raise
 
     def ask(self, command: str, query_delay: float | None = None) -> str:
@@ -607,28 +726,6 @@ class KeithleyDMM7510(SCPIMixin, Instrument):
                 maxsplit=maxsplit,
                 **kwargs,
             )
-
-    def _get_function(self) -> str:
-        with _CleanupOnFailure(self):
-            response = self.ask(":SENS:FUNC?")
-            self.check_get_errors()
-            function_key = _FUNCTION_REPLIES.get(_strip_reply(response))
-            if function_key is not None:
-                return function_key
-            raise DMM7510MeasurementError(
-                f"Unsupported DMM7510 function response: {response!r}."
-            )
-
-    def _set_function(self, value: str) -> None:
-        function_key = self._validate_function(value)
-        if self._pending_mode is not None:
-            raise DMM7510MeasurementError(
-                "A DMM7510 acquisition is pending; fetch it or abort it before "
-                "changing the function."
-            )
-        with _CleanupOnFailure(self):
-            self.write(f':SENS:FUNC "{FUNCTION_PATHS[function_key]}"')
-            self.check_set_errors()
 
     def configure(
         self,
@@ -827,10 +924,10 @@ class KeithleyDMM7510(SCPIMixin, Instrument):
             errors = self._drain_scpi_errors()
         if errors and self._pending_mode is not None:
             self._disable_after_scpi_error()
-            with _LoggedExceptionSuppressor(
-                "DMM7510 error cleanup could not drain follow-up errors"
-            ):
+            try:
                 errors.extend(self._drain_scpi_errors())
+            except Exception as exc:  # noqa: BLE001
+                log.warning("DMM7510 error cleanup could not drain follow-up errors: %s", exc)
         return errors
 
     def check_get_errors(self) -> list[list[float | str]]:
@@ -1038,18 +1135,20 @@ class KeithleyDMM7510(SCPIMixin, Instrument):
         self._raise_queued_errors()
 
     def _write_best_effort(self, command: str) -> Exception | None:
-        capture = _CaptureException()
-        with capture:
+        try:
             self.write(command)
-        return capture.exception
+        except Exception as exc:  # noqa: BLE001
+            # Still attempt the other cleanup command after a transport error.
+            return exc
+        return None
 
     def _cleanup_after_error(self) -> None:
         if self._pending_mode is None:
-            self._clear_acquisition_state()
             return
         try:
-            with _LoggedExceptionSuppressor("DMM7510 acquisition cleanup failed"):
-                self._abort_and_disable_stimulus()
+            self._abort_and_disable_stimulus()
+        except Exception as exc:  # noqa: BLE001
+            log.warning("DMM7510 acquisition cleanup failed: %s", exc)
         finally:
             self._clear_acquisition_state()
 
@@ -1139,27 +1238,6 @@ class KeithleyDMM7510(SCPIMixin, Instrument):
                 )
             return option
 
-    def _get_on_off_property(self, command: str) -> bool:
-        return self._query_on_off(command)
-
-    def _set_dry_circuit(self, value: bool) -> None:
-        enabled = _validate_bool(value, "dry_circuit_enabled")
-        if enabled and self._get_range("FRES") > 10_000:
-            raise ValueError("Four-wire dry circuit is limited to ranges through 10 kΩ.")
-        self.write(f":SENS:FRES:DCIR {'ON' if enabled else 'OFF'}")
-        self._raise_queued_errors()
-
-    def _set_offset_compensation(self, value: str) -> None:
-        if not isinstance(value, str) or value.strip().upper() not in {"OFF", "ON", "AUTO"}:
-            raise ValueError("four_wire_offset_compensation must be OFF, ON, or AUTO.")
-        option = value.strip().upper()
-        if option == "ON" and self._get_range("FRES") > 100_000:
-            raise ValueError(
-                "Four-wire offset compensation ON is limited to ranges through 100 kΩ."
-            )
-        self.write(f":SENS:FRES:OCOM {option}")
-        self._raise_queued_errors()
-
     def _get_range(self, function_path: str) -> float:
         with _CleanupOnFailure(self):
             response = self.ask(f":SENS:{function_path}:RANG?")
@@ -1197,21 +1275,8 @@ class KeithleyDMM7510(SCPIMixin, Instrument):
 
     def _write_nplc(self, function_path: str, nplc: float) -> None:
         self.write(f":SENS:{function_path}:NPLC {_format_number(nplc)}")
-        # Inherited JLDevKit DMM7510 firmware evidence showed immediate follow-up
-        # access could time out.
+        # Allow the instrument to settle before sending the next command.
         time.sleep(_POST_NPLC_SETTLE_S)
-
-    def _get_reading_count(self) -> int:
-        with _CleanupOnFailure(self):
-            response = self.ask(":SENS:COUN?")
-            self._raise_queued_errors()
-            return _parse_int_reply(response)
-
-    def _set_reading_count(self, value: int) -> None:
-        count = _validate_count(value)
-        self._preflight_buffer_capacity(count)
-        self.write(f":SENS:COUN {count}")
-        self._raise_queued_errors()
 
 
 def _normalize_terminal(value: str) -> str:

@@ -22,18 +22,30 @@
 # THE SOFTWARE.
 #
 
+import pytest
+
 from pymeasure.instruments.keithley import KeithleyDMM7510
 
 
-def test_read_only_device_identity_and_buffer_properties(connected_device_address):
+@pytest.fixture(scope="module")
+def dmm7510(connected_device_address):
     instrument = KeithleyDMM7510(connected_device_address)
     try:
         identity = instrument.id
-        fields = [field.strip() for field in identity.split(",")]
-        assert len(fields) >= 2
-        assert fields[1].upper() == "MODEL DMM7510"
-        assert instrument.terminal_selection in {"FRONT", "REAR"}
-        assert instrument.reading_buffer_capacity > 0
-        assert instrument.reading_buffer_count >= 0
+        fields = [field.strip().upper() for field in identity.split(",")]
+        assert fields[1:2] == ["MODEL DMM7510"], f"Unexpected device identity: {identity!r}"
+        yield instrument
     finally:
         instrument.adapter.close()
+
+
+def test_terminal_selection(dmm7510):
+    assert dmm7510.terminal_selection in {"FRONT", "REAR"}
+
+
+def test_reading_buffer_capacity(dmm7510):
+    assert dmm7510.reading_buffer_capacity > 0
+
+
+def test_reading_buffer_count(dmm7510):
+    assert dmm7510.reading_buffer_count >= 0
