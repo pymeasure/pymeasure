@@ -184,8 +184,21 @@ class DHOBase(SCPIMixin, Instrument):
     ch_3 = Instrument.ChannelCreator(DHOBaseChannel, 3)
     ch_4 = Instrument.ChannelCreator(DHOBaseChannel, 4)
 
-    def __init__(self, adapter: AdapterType, name: str = "Rigol DHO", **kwargs):
-        super().__init__(adapter, name, **kwargs)
+    def __init__(
+        self,
+        adapter: AdapterType,
+        name: str = "Rigol DHO",
+        read_termination: str = "\n",
+        write_termination: str = "\n",
+        **kwargs,
+    ):
+        super().__init__(
+            adapter,
+            name,
+            read_termination=read_termination,
+            write_termination=write_termination,
+            **kwargs,
+        )
 
     def wait_for_opc(self, timeout: float = 10) -> None:
         """Block until the oscilloscope reports operation complete."""
@@ -262,6 +275,8 @@ class DHOBase(SCPIMixin, Instrument):
             100_000_000,
             200_000_000,
         ],
+        set_process=lambda v: v if isinstance(v, str) else int(v),
+        get_process=int,
     )
 
     sample_rate = Instrument.measurement(
@@ -429,7 +444,7 @@ class DHOBase(SCPIMixin, Instrument):
 
         :param item: Measurement item string, e.g. ``"VMAX"``, ``"VMIN"``,
             ``"VPP"``, ``"VRMS"``, ``"VAVG"``, ``"PER"``, ``"FREQ"``,
-            ``"RISE"``, ``"FALL"``, ``"NWID"``, ``"PWID"``, ``"PDUT"``,
+            ``"RTIM"``, ``"FTIM"``, ``"NWID"``, ``"PWID"``, ``"PDUT"``,
             ``"NDUT"``.
         :param channel: Channel number 1-4.
         :returns: Measured value as float, or ``float("nan")`` if the
@@ -437,9 +452,13 @@ class DHOBase(SCPIMixin, Instrument):
         """
         result = self.ask(f":MEAS:ITEM? {item},CHAN{channel}").strip()
         try:
-            return float(result)
+            value = float(result)
         except ValueError:
             return float("nan")
+        # Rigol scopes return 9.9e37 when a measurement is invalid/not ready.
+        if abs(value) >= 9.9e37:
+            return float("nan")
+        return value
 
     def clear_measurements(self) -> None:
         """Remove all displayed measurements."""
@@ -566,7 +585,10 @@ class DHOBase(SCPIMixin, Instrument):
             raise ValueError(
                 f"mode must be 'NORM', 'MAX', or 'RAW', got '{mode}'")
 
-        chunk_size = 1000
+        if mode in ("MAX", "RAW"):
+            chunk_size = 125_000 if fmt == "WORD" else 250_000
+        else:
+            chunk_size = 1000
         dtype = "H" if fmt == "WORD" else "B"
 
         # Check status for MAX/RAW mode
@@ -584,14 +606,14 @@ class DHOBase(SCPIMixin, Instrument):
             try:
                 n_total = int(float(self.ask(":ACQ:MDEP?")))
             except (ValueError, TypeError):
-                # safe fallback for AUTO or unexpected response
                 n_total = pre["points"]
         else:
             n_total = pre["points"]
 
         all_samples = []
         if mode in ("MAX", "RAW"):
-            for start in range(1, n_total + 1, chunk_size):
+            start = 1
+            while start <= n_total:
                 stop = min(start + chunk_size - 1, n_total)
                 self.write(f":WAV:STAR {start}")
                 self.write(f":WAV:STOP {stop}")
@@ -601,8 +623,13 @@ class DHOBase(SCPIMixin, Instrument):
                 n_data_bytes = int(self.read_bytes(n_digits))
                 raw = self.read_bytes(n_data_bytes)
                 self.read_bytes(1)  # trailing terminator
-                all_samples.append(
-                    np.frombuffer(raw, dtype=np.dtype(f"<{dtype}")))
+                chunk_samples = np.frombuffer(raw, dtype=np.dtype(f"<{dtype}"))
+                if len(chunk_samples) == 0:
+                    raise RuntimeError(
+                        f"Incomplete waveform transfer: received {start - 1} of {n_total} samples."
+                    )
+                all_samples.append(chunk_samples)
+                start += len(chunk_samples)
         else:
             self.write(":WAV:STAR 1")
             self.write(f":WAV:STOP {min(n_total, chunk_size)}")
