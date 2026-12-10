@@ -22,122 +22,38 @@
 # THE SOFTWARE.
 #
 
-from pymeasure.instruments import Channel, Instrument, SCPIMixin
-from pymeasure.instruments.validators import strict_discrete_set, strict_range
+from pymeasure.instruments import Channel, Instrument
+from pymeasure.instruments.validators import strict_discrete_set
+
+from .rigol_generator import (
+    RigolGenerator,
+    RigolGeneratorChannel,
+)
 
 
-class VoltageChannel(Channel):
-    """Represents a channel of the signal generator."""
+class VoltageChannel(RigolGeneratorChannel):
+    """Represents a voltage channel of the DG5000pro signal generator."""
 
-    output_enabled = Channel.control(
-        ":OUTPut{ch}:STATE?",
-        ":OUTPut{ch}:STATe %s",
-        """Control whether the channel is enabled (bool).""",
-        validator=strict_discrete_set,
-        values={True: 1, False: 0},
-        map_values=True,
-    )
+    output_enabled_values = {True: "1", False: "0"}
 
-    frequency = Channel.control(
-        ":SOURce{ch}:FREQuency?",
-        ":SOURce{ch}:FREQuency %f",
-        """Control the output frequency (Hz) of the channel
-        (float strictly between 1e-6 and 500e6).""",
-        validator=strict_range,
-        values=(1e-6, 500e6),
-    )
+    # Infinity/infinity is deprecated: use the short SCPI names
+    load_values = [["INF", "Infinity", "infinity", "MIN", "MAX", "DEF"], [1, 10000]]
 
-    amplitude = Channel.control(
-        ":SOURce{ch}:VOLTage?",
-        ":SOURce{ch}:VOLTage %f",
-        """Control the output amplitude depending on voltage unit selected.""",
-    )
+    frequency_values = (1e-6, 500e6)
 
-    phase = Channel.control(
-        ":SOURce{ch}:PHASe?",
-        ":SOURce{ch}:PHASe %f",
-        """Control output phase in degrees
-        (float between -360 and 360).""",
-        validator=strict_range,
-        values=(-360, 360),
-    )
-
-    function = Channel.control(
-        ":SOURce{ch}:FUNCtion?",
-        ":SOURce{ch}:FUNCtion %s",
-        """Control Channel waveform (SIN,SQU,RAMP,PULS,NOIS,ARB,HARM,DC).""",
-        validator=strict_discrete_set,
-        values={"SIN", "SQU", "RAMP", "PULS", "NOIS", "ARB", "HARM", "DC"},
-        cast=str
-    )
-
-    offset = Channel.control(
-        ":SOURce{ch}:VOLTage:OFFset?",
-        ":SOURce{ch}:VOLTage:OFFset %f",
-        """Control offset (Volts).""",
-    )
-
-    voltage_unit = Channel.control(
-        ":SOURce{ch}:VOLTage:UNIT?",
-        ":SOURce{ch}:VOLTage:UNIT %s",
-        """Control Channel voltage unit (VPP/VRMS/DBM).""",
-        validator=strict_discrete_set,
-        values={"VPP", "VRMS", "DBM"},
-        cast=str
-    )
-
-    load = Channel.control(
-        ":OUTPut{ch}:LOAD?",
-        ":OUTPut{ch}:LOAD %s",
-        """Control Channel load (1-10000 or Infinity).""",
-    )
-
-    psk_state = Channel.control(
-        ":SOURce{ch}:PSKey:STATe?",
-        ":SOURce{ch}:PSKey:STATe %s",
-        """Control Channel PSK modulation (ON/OFF).""",
-       validator=strict_discrete_set,
-       values={True: 1, False: 0},
-       map_values=True,
-    )
-
-    psk_phase = Channel.control(
-        ":SOURce{ch}:PSKey:PHASe?",
-        ":SOURce{ch}:PSKey:PHASe %f",
-        """Control Channel PSK phase (degrees).""",
-        validator=strict_range,
-        values=(0, 360),
-    )
-
-    psk_polarity = Channel.control(
-        ":SOURce{ch}:PSKey:POLarity?",
-        ":SOURce{ch}:PSKey:POLarity %s",
-        """ Control Channel PSK polarity (POS/NEG).""",
-        validator=strict_discrete_set,
-        values={"POS", "NEG"},
-        cast=str
-    )
+    phase_values = (-360, 360)
 
     psk_port = Channel.control(
-        ":SOURce{ch}:PSKey:PORT?",
-        ":SOURce{ch}:PSKey:PORT %s",
+        ":SOUR{ch}:PSK:PORT?",
+        ":SOUR{ch}:PSK:PORT %s",
         """Control Channel PSK Port (FRON/REAR).""",
         validator=strict_discrete_set,
         values={"FRON", "REAR"},
         cast=str
     )
 
-    psk_source = Channel.control(
-        ":SOURce{ch}:PSKey:SOURce?",
-        ":SOURce{ch}:PSKey:SOURce %s",
-        """Control Channel PSK source (INT/EXT).""",
-        validator=strict_discrete_set,
-        values={"INT", "EXT"},
-        cast=str
-    )
 
-
-class DG5000Pro(SCPIMixin, Instrument):
+class DG5000Pro(RigolGenerator):
     """Control the Rigol DG5000Pro waveform generator."""
 
     def __init__(self, adapter, name="DG5000Pro", **kwargs):
