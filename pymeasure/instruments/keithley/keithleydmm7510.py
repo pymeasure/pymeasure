@@ -82,6 +82,8 @@ _MAX_COUNT = 1_000_000
 _SCPI_ERROR_QUEUE_LIMIT = 100
 _POST_NPLC_SETTLE_S = 0.2
 _POLL_INTERVAL_S = 0.05
+_BRIGHTNESS = {0: "OFF", 25: "ON25", 50: "ON50", 75: "ON75", 100: "ON100", -1: "BLACKOUT"}
+_MAX_VISA_TIMEOUT_MS = 0xFFFFFFFE  # 0xFFFFFFFF means infinite in VISA.
 _TRANSPORT_ERRORS = (OSError, VisaIOError, InvalidSession)
 _TRIGGER_STATES = {
     "IDLE", "RUNNING", "WAITING", "EMPTY", "PAUSED", "BUILDING", "FAILED",
@@ -104,10 +106,11 @@ def _strip_reply(value: str) -> str:
     return token
 
 
-def _scalar_reply(value: str) -> str:
-    if not value.strip() or "," in value:
-        raise DMM7510MeasurementError(f"Expected one DMM7510 value, received {value!r}.")
-    return value
+def _normalize_brightness(value: str) -> str:
+    token = _strip_reply(value)
+    if token not in _BRIGHTNESS.values():
+        raise DMM7510MeasurementError(f"Invalid DMM7510 brightness response: {value!r}.")
+    return token
 
 
 def _parse_float_reply(value: str) -> float:
@@ -192,6 +195,12 @@ class _PollDeadline:
         if seconds <= 0:
             raise TimeoutError(self.message)
         return seconds
+
+    def timeout_ms(self) -> int:
+        seconds = self.remaining()
+        if seconds >= _MAX_VISA_TIMEOUT_MS / 1000:
+            return _MAX_VISA_TIMEOUT_MS
+        return math.ceil(seconds * 1000)
 
 
 class _CleanupOnFailure:
@@ -613,11 +622,10 @@ class KeithleyDMM7510(SCPIMixin, Instrument):
         validator=lambda value, values: strict_discrete_set(
             _validate_finite_number(value, "display_brightness"), values
         ),
-        values={0: "OFF", 25: "ON25", 50: "ON50", 75: "ON75", 100: "ON100", -1: "BLACKOUT"},
+        values=_BRIGHTNESS,
         map_values=True,
         cast=str,
-        preprocess_reply=_scalar_reply,
-        get_process=_strip_reply,
+        preprocess_reply=_normalize_brightness,
         check_get_errors=True,
         check_set_errors=True,
     )
@@ -942,7 +950,12 @@ class KeithleyDMM7510(SCPIMixin, Instrument):
     def check_errors(self) -> list[list[float | str]]:
         """Read errors with DMM7510 SYST:ERR:NEXT? semantics, up to the queue limit."""
         with _CleanupOnFailure(self):
-            errors = self._drain_scpi_errors()
+            return self._check_scpi_errors()
+
+    def _check_scpi_errors(
+        self, deadline: _PollDeadline | None = None
+    ) -> list[list[float | str]]:
+        errors = self._drain_scpi_errors(deadline)
         if errors and self._pending_mode is not None:
             self._disable_after_scpi_error()
             try:
@@ -1050,34 +1063,46 @@ class KeithleyDMM7510(SCPIMixin, Instrument):
 
     def _poll_query(self, command: str, deadline: _PollDeadline) -> str:
         """Restore the normal I/O timeout before the acquisition handles a failure."""
-        budget_ms = math.ceil(deadline.remaining() * 1000)
         try:
             original = self.adapter.timeout
         except NotImplementedError:
-            original = budget_ms
-        shorten = original is None or budget_ms < original
-        if shorten:
-            self.adapter.timeout = budget_ms
+            # A zero limit prevents changes to an adapter without timeout support.
+            original = 0
+        limit = deadline.timeout_ms()
+        shortened = original is None or limit < original
+        if shortened:
+            self.adapter.timeout = limit
+        completed = False
         try:
-            # Defer cleanup to the enclosing acquire/fetch until timeout restoration.
+            # Defer cleanup to acquire/fetch until timeout restoration.
             super().write(command)
             self.wait_for(None)
+            # VISA applies timeouts to individual operations, not the whole query.
+            remaining = deadline.timeout_ms()
+            if remaining < limit and (original is None or remaining < original):
+                self.adapter.timeout = remaining
+                shortened = True
             response = self.read()
+            deadline.remaining()
+            completed = True
+            return response
         except VisaIOError as exc:
-            if shorten and exc.error_code == StatusCode.error_timeout:
+            if shortened and exc.error_code == StatusCode.error_timeout:
                 raise TimeoutError(deadline.message) from exc
             raise
         finally:
-            if shorten:
-                self.adapter.timeout = original
-        deadline.remaining()
-        return response
+            if shortened:
+                try:
+                    self.adapter.timeout = original
+                except (*_TRANSPORT_ERRORS, ValueError) as exc:
+                    if completed:
+                        raise
+                    log.warning("DMM7510 failed to restore timeout after poll failure: %s", exc)
 
     def _poll_status(self, command: str, deadline: _PollDeadline) -> str:
         response = self._poll_query(command, deadline)
-        errors = self._drain_scpi_errors(deadline)
+        errors = self._check_scpi_errors(deadline)
         if errors:
-            self._disable_after_scpi_error()
             self._raise_scpi_errors(errors)
         deadline.remaining()
         return response
@@ -1200,7 +1225,12 @@ class KeithleyDMM7510(SCPIMixin, Instrument):
         errors: list[list[float | str]] = []
         command = ":SYST:ERR:NEXT?"
         for _ in range(_SCPI_ERROR_QUEUE_LIMIT):
-            reply = self.ask(command) if deadline is None else self._poll_query(command, deadline)
+            try:
+                reply = (
+                    self.ask(command) if deadline is None else self._poll_query(command, deadline)
+                )
+            except UnicodeDecodeError as exc:
+                raise DMM7510SCPIError("Cannot decode DMM7510 SYST:ERR:NEXT? reply.") from exc
             response = reply.strip()
             try:
                 fields = next(csv.reader([response], skipinitialspace=True))

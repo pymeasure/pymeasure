@@ -1071,7 +1071,7 @@ def test_valid_scalar_properties_keep_arm_state_and_types():
         meter.arm(2)
         assert isinstance(meter.voltage_range, float)
         assert meter.voltage_autorange is True
-        assert isinstance(meter.display_brightness, int)
+        assert meter.display_brightness == 50
         assert meter._pending_mode == "bus_armed"
         meter.abort()
 
@@ -1195,3 +1195,158 @@ def test_idle_write_failure_does_not_issue_cleanup(monkeypatch):
         with pytest.raises(OSError, match="idle failure"):
             meter.display_brightness = 50
         assert write.call_count == 1
+
+
+def test_unknown_brightness_disarms_pending_acquisition():
+    pairs = _arm_protocol() + [
+        (b":DISP:LIGHT:STAT?", b"ON20"),
+        (b":ABOR", None), (b":SENS:TRIG:MEAS:STIM NONE", None), _error_ok(),
+    ]
+    with expected_protocol(KeithleyDMM7510, pairs) as meter:
+        meter.arm(2)
+        with pytest.raises(DMM7510MeasurementError, match="brightness"):
+            _ = meter.display_brightness
+        with pytest.raises(DMM7510MeasurementError, match="arm"):
+            meter.trigger()
+
+
+def test_invalid_cleanup_bytes_keep_the_original_write_error(monkeypatch):
+    pairs = [(b":ABOR", None), (b":SENS:TRIG:MEAS:STIM NONE", None),
+             (b":SYST:ERR:NEXT?", b"\xff")]
+    with expected_protocol(KeithleyDMM7510, pairs) as meter:
+        meter._pending_mode, meter._pending_count = "bus_armed", 2
+        write = meter.adapter.write
+        original = OSError("property write failed")
+
+        def fail_property(command, **kwargs):
+            if command.startswith(":DISP:LIGHT"):
+                raise original
+            write(command, **kwargs)
+
+        monkeypatch.setattr(meter.adapter, "write", fail_property)
+        with pytest.raises(OSError) as raised:
+            meter.display_brightness = 50
+        assert raised.value is original
+        assert meter._pending_mode is meter._pending_count is None
+
+
+@pytest.mark.parametrize("timeout", [1e7, 1e306])
+def test_large_finite_timeout_keeps_visa_timeout_in_range(monkeypatch, timeout):
+    with expected_protocol(KeithleyDMM7510, _acquire_protocol(2, b"1,2")) as meter:
+        meter.adapter.timeout = None
+        read = meter.adapter.read
+        limits = []
+
+        def record_timeout(**kwargs):
+            if meter.adapter.timeout is not None:
+                limits.append(meter.adapter.timeout)
+            return read(**kwargs)
+
+        monkeypatch.setattr(meter.adapter, "read", record_timeout)
+        assert meter.acquire(2, timeout=timeout) == [1.0, 2.0]
+        assert limits and max(limits) <= 0xFFFFFFFE
+        assert meter.adapter.timeout is None
+
+
+@pytest.mark.parametrize("original", [None, 50, 5000])
+def test_poll_read_uses_only_the_budget_left_after_write(monkeypatch, original):
+    now = [0.0]
+    monkeypatch.setattr(
+        "pymeasure.instruments.keithley.keithleydmm7510.time.monotonic", lambda: now[0]
+    )
+    with expected_protocol(KeithleyDMM7510, _acquire_protocol(2, b"1,2")) as meter:
+        meter.adapter.timeout = original
+        write, read = meter.adapter.write, meter.adapter.read
+        limits = []
+
+        def slow_write(command, **kwargs):
+            write(command, **kwargs)
+            if command.startswith(":TRAC:ACT?") and not limits:
+                limits.append(meter.adapter.timeout)
+                now[0] = 0.08
+
+        def timed_read(**kwargs):
+            if len(limits) == 1:
+                limits.append(meter.adapter.timeout)
+            return read(**kwargs)
+
+        monkeypatch.setattr(meter.adapter, "write", slow_write)
+        monkeypatch.setattr(meter.adapter, "read", timed_read)
+        assert meter.acquire(2, timeout=0.1) == [1.0, 2.0]
+        assert limits[0] == (50 if original == 50 else 100)
+        assert 20 <= limits[1] <= 21
+        assert meter.adapter.timeout == original
+
+
+@pytest.mark.parametrize("read_fails", [True, False])
+def test_poll_timeout_restore_failure_preserves_first_error(monkeypatch, read_fails):
+    pairs = [(b':TRAC:ACT? "defbuffer1"', None if read_fails else b"2"),
+             (b":ABOR", None), (b":SENS:TRIG:MEAS:STIM NONE", None), _error_ok()]
+    with expected_protocol(KeithleyDMM7510, pairs) as meter:
+        meter._pending_mode, meter._pending_count = "bus_triggered", 2
+        meter.adapter.timeout = 5000
+        primary, restore = OSError("read failed"), InvalidSession()
+        read = meter.adapter.read
+        attempts = []
+
+        def set_timeout(adapter, value):
+            if value == 5000:
+                raise restore
+            adapter.connection.timeout = value
+
+        def read_status(**kwargs):
+            attempts.append(1)
+            if read_fails and len(attempts) == 1:
+                raise primary
+            return read(**kwargs)
+
+        monkeypatch.setattr(type(meter.adapter), "timeout", property(
+            lambda adapter: adapter.connection.timeout, set_timeout
+        ))
+        monkeypatch.setattr(meter.adapter, "read", read_status)
+        with pytest.raises(OSError if read_fails else InvalidSession) as raised:
+            meter.fetch(timeout=0.1)
+        assert raised.value is (primary if read_fails else restore)
+        assert meter._pending_mode is meter._pending_count is None
+
+
+@pytest.mark.parametrize("follow_up", [b'-201,"abort error"', b"\xff"])
+def test_poll_error_drains_cleanup_queue_and_preserves_original(follow_up):
+    pairs = [(b':TRAC:ACT? "defbuffer1"', b"2"), (b":SYST:ERR:NEXT?", b'-200,"poll error"'),
+             _error_ok(), (b":ABOR", None), (b":SENS:TRIG:MEAS:STIM NONE", None),
+             (b":SYST:ERR:NEXT?", follow_up)]
+    if follow_up != b"\xff":
+        pairs.append(_error_ok())
+    pairs.extend(_acquire_protocol(2, b"1,2"))
+    with expected_protocol(KeithleyDMM7510, pairs) as meter:
+        meter._pending_mode, meter._pending_count = "bus_triggered", 2
+        with pytest.raises(DMM7510SCPIError, match="poll error") as raised:
+            meter.fetch()
+        if follow_up != b"\xff":
+            assert "abort error" in str(raised.value)
+        assert meter.acquire(2) == [1.0, 2.0]
+
+
+def test_write_exhausting_poll_budget_skips_read_and_restores_timeout(monkeypatch):
+    now = [0.0]
+    monkeypatch.setattr(
+        "pymeasure.instruments.keithley.keithleydmm7510.time.monotonic", lambda: now[0]
+    )
+    pairs = [(b':TRAC:ACT? "defbuffer1"', None), (b":ABOR", None),
+             (b":SENS:TRIG:MEAS:STIM NONE", None), _error_ok()]
+    with expected_protocol(KeithleyDMM7510, pairs) as meter:
+        meter._pending_mode, meter._pending_count = "bus_triggered", 2
+        meter.adapter.timeout = 5000
+        write = meter.adapter.write
+
+        def expire_on_poll(command, **kwargs):
+            write(command, **kwargs)
+            if command.startswith(":TRAC:ACT?"):
+                now[0] = 0.1
+            else:
+                assert meter.adapter.timeout == 5000
+
+        monkeypatch.setattr(meter.adapter, "write", expire_on_poll)
+        with pytest.raises(TimeoutError):
+            meter.fetch(timeout=0.1)
+        assert meter._pending_mode is meter._pending_count is None
