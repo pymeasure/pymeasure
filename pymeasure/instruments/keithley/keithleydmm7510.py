@@ -33,6 +33,9 @@ from collections.abc import Callable
 from types import TracebackType
 from typing import Any, Literal
 
+from pyvisa.constants import StatusCode
+from pyvisa.errors import InvalidSession, VisaIOError
+
 from pymeasure.instruments import Instrument, SCPIMixin
 from pymeasure.instruments.common_base import InstrumentProperty
 from pymeasure.instruments.validators import strict_discrete_set, strict_range
@@ -79,6 +82,7 @@ _MAX_COUNT = 1_000_000
 _SCPI_ERROR_QUEUE_LIMIT = 100
 _POST_NPLC_SETTLE_S = 0.2
 _POLL_INTERVAL_S = 0.05
+_TRANSPORT_ERRORS = (OSError, VisaIOError, InvalidSession)
 _TRIGGER_STATES = {
     "IDLE", "RUNNING", "WAITING", "EMPTY", "PAUSED", "BUILDING", "FAILED",
     "ABORTING", "ABORTED",
@@ -94,7 +98,16 @@ class DMM7510SCPIError(RuntimeError):
 
 
 def _strip_reply(value: str) -> str:
-    return value.strip().strip('"').upper()
+    token = value.strip().upper()
+    if len(token) >= 2 and token[0] == token[-1] == '"':
+        return token[1:-1]
+    return token
+
+
+def _scalar_reply(value: str) -> str:
+    if not value.strip() or "," in value:
+        raise DMM7510MeasurementError(f"Expected one DMM7510 value, received {value!r}.")
+    return value
 
 
 def _parse_float_reply(value: str) -> float:
@@ -165,6 +178,20 @@ def _validate_bool(value: Any, name: str) -> bool:
     if not isinstance(value, bool):
         raise TypeError(f"{name} must be bool.")
     return value
+
+
+class _PollDeadline:
+    """Share a single completion deadline across status and error-queue queries."""
+
+    def __init__(self, expected: int, timeout: float):
+        self.end = time.monotonic() + timeout
+        self.message = f"Timed out after {timeout:g} s waiting for {expected} DMM7510 readings."
+
+    def remaining(self) -> float:
+        seconds = self.end - time.monotonic()
+        if seconds <= 0:
+            raise TimeoutError(self.message)
+        return seconds
 
 
 class _CleanupOnFailure:
@@ -257,7 +284,10 @@ class KeithleyDMM7510(SCPIMixin, Instrument):
     when ``count`` is 1.
     Counts are positive integer samples, limited to 1,000,000 and the instrument's
     queried defbuffer1 capacity.
-    The timeout is in seconds.
+    The timeout in seconds covers polling for completion, including error checks.
+    Setup, final data transfer and cleanup use the adapter's normal timeout.
+    On adapters without an adjustable timeout a query may block beyond the deadline,
+    but a late response is never accepted as completion.
     Each helper aborts any prior trigger model, disables a previous command
     stimulus, selects and clears defbuffer1, and replaces its acquisition settings.
     The driver reads all requested samples from the buffer.
@@ -379,23 +409,21 @@ class KeithleyDMM7510(SCPIMixin, Instrument):
         values=_boolean_mapping(),
         map_values=True,
         cast=str,
-        get_process=_normalize_on_off,
+        preprocess_reply=_normalize_on_off,
         check_get_errors=True,
         check_set_errors=True,
     )
-    voltage_range: InstrumentProperty[float] = Instrument.control(
-        ":SENS:VOLT:RANG?",
-        ":SENS:VOLT:RANG:AUTO OFF;:SENS:VOLT:RANG %s",
+
+    @property
+    def voltage_range(self) -> float:
         """Control expected DC voltage magnitude in V (0.1 to 1000). The DMM7510
-        selects the next sufficient fixed range, so read-back can differ.""",
-        validator=_validate_range,
-        values=_RANGE_LIMITS["DCV"],
-        set_process=_format_number,
-        cast=str,
-        get_process=_parse_float_reply,
-        check_get_errors=True,
-        check_set_errors=True,
-    )
+        selects the next sufficient fixed range, so read-back can differ."""
+        return self._get_range("VOLT")
+
+    @voltage_range.setter
+    def voltage_range(self, value: float) -> None:
+        self._set_range("DCV", "VOLT", value)
+
     current_autorange: InstrumentProperty[bool] = Instrument.control(
         ":SENS:CURR:RANG:AUTO?",
         ":SENS:CURR:RANG:AUTO %s",
@@ -404,7 +432,7 @@ class KeithleyDMM7510(SCPIMixin, Instrument):
         values=_boolean_mapping(),
         map_values=True,
         cast=str,
-        get_process=_normalize_on_off,
+        preprocess_reply=_normalize_on_off,
         check_get_errors=True,
         check_set_errors=True,
     )
@@ -416,23 +444,21 @@ class KeithleyDMM7510(SCPIMixin, Instrument):
         values=_boolean_mapping(),
         map_values=True,
         cast=str,
-        get_process=_normalize_on_off,
+        preprocess_reply=_normalize_on_off,
         check_get_errors=True,
         check_set_errors=True,
     )
-    resistance_range: InstrumentProperty[float] = Instrument.control(
-        ":SENS:RES:RANG?",
-        ":SENS:RES:RANG:AUTO OFF;:SENS:RES:RANG %s",
+
+    @property
+    def resistance_range(self) -> float:
         """Control expected two-wire resistance magnitude in ohms (10 to 1 GΩ).
-        The DMM7510 selects the next sufficient fixed range.""",
-        validator=_validate_range,
-        values=_RANGE_LIMITS["RES"],
-        set_process=_format_number,
-        cast=str,
-        get_process=_parse_float_reply,
-        check_get_errors=True,
-        check_set_errors=True,
-    )
+        The DMM7510 selects the next sufficient fixed range."""
+        return self._get_range("RES")
+
+    @resistance_range.setter
+    def resistance_range(self, value: float) -> None:
+        self._set_range("RES", "RES", value)
+
     four_wire_resistance_autorange: InstrumentProperty[bool] = Instrument.control(
         ":SENS:FRES:RANG:AUTO?",
         ":SENS:FRES:RANG:AUTO %s",
@@ -441,7 +467,7 @@ class KeithleyDMM7510(SCPIMixin, Instrument):
         values=_boolean_mapping(),
         map_values=True,
         cast=str,
-        get_process=_normalize_on_off,
+        preprocess_reply=_normalize_on_off,
         check_get_errors=True,
         check_set_errors=True,
     )
@@ -454,7 +480,7 @@ class KeithleyDMM7510(SCPIMixin, Instrument):
         values=_boolean_mapping(),
         map_values=True,
         cast=str,
-        get_process=_normalize_on_off,
+        preprocess_reply=_normalize_on_off,
         check_get_errors=True,
         check_set_errors=True,
     )
@@ -466,7 +492,7 @@ class KeithleyDMM7510(SCPIMixin, Instrument):
         values=_boolean_mapping(),
         map_values=True,
         cast=str,
-        get_process=_normalize_on_off,
+        preprocess_reply=_normalize_on_off,
         check_get_errors=True,
         check_set_errors=True,
     )
@@ -478,7 +504,7 @@ class KeithleyDMM7510(SCPIMixin, Instrument):
         values=_boolean_mapping(),
         map_values=True,
         cast=str,
-        get_process=_normalize_on_off,
+        preprocess_reply=_normalize_on_off,
         check_get_errors=True,
         check_set_errors=True,
     )
@@ -490,7 +516,7 @@ class KeithleyDMM7510(SCPIMixin, Instrument):
         values=_boolean_mapping(),
         map_values=True,
         cast=str,
-        get_process=_normalize_on_off,
+        preprocess_reply=_normalize_on_off,
         check_get_errors=True,
         check_set_errors=True,
     )
@@ -524,23 +550,21 @@ class KeithleyDMM7510(SCPIMixin, Instrument):
         values=_boolean_mapping(),
         map_values=True,
         cast=str,
-        get_process=_normalize_on_off,
+        preprocess_reply=_normalize_on_off,
         check_get_errors=True,
         check_set_errors=True,
     )
-    frequency_threshold_range: InstrumentProperty[float] = Instrument.control(
-        ":SENS:FREQ:THR:RANG?",
-        ":SENS:FREQ:THR:RANG:AUTO OFF;:SENS:FREQ:THR:RANG %s",
+
+    @property
+    def frequency_threshold_range(self) -> float:
         """Control expected frequency input voltage in V (0.1 to 700), not frequency.
-        The DMM7510 selects the next sufficient threshold range.""",
-        validator=_validate_range,
-        values=_RANGE_LIMITS["FREQ"],
-        set_process=_format_number,
-        cast=str,
-        get_process=_parse_float_reply,
-        check_get_errors=True,
-        check_set_errors=True,
-    )
+        The DMM7510 selects the next sufficient threshold range."""
+        return self._get_range("FREQ:THR")
+
+    @frequency_threshold_range.setter
+    def frequency_threshold_range(self, value: float) -> None:
+        self._set_range("FREQ", "FREQ:THR", value)
+
     period_threshold_autorange: InstrumentProperty[bool] = Instrument.control(
         ":SENS:PER:THR:RANG:AUTO?",
         ":SENS:PER:THR:RANG:AUTO %s",
@@ -549,23 +573,20 @@ class KeithleyDMM7510(SCPIMixin, Instrument):
         values=_boolean_mapping(),
         map_values=True,
         cast=str,
-        get_process=_normalize_on_off,
+        preprocess_reply=_normalize_on_off,
         check_get_errors=True,
         check_set_errors=True,
     )
-    period_threshold_range: InstrumentProperty[float] = Instrument.control(
-        ":SENS:PER:THR:RANG?",
-        ":SENS:PER:THR:RANG:AUTO OFF;:SENS:PER:THR:RANG %s",
+
+    @property
+    def period_threshold_range(self) -> float:
         """Control expected period input voltage in V (0.1 to 700), not period.
-        The DMM7510 selects the next sufficient threshold range.""",
-        validator=_validate_range,
-        values=_RANGE_LIMITS["PER"],
-        set_process=_format_number,
-        cast=str,
-        get_process=_parse_float_reply,
-        check_get_errors=True,
-        check_set_errors=True,
-    )
+        The DMM7510 selects the next sufficient threshold range."""
+        return self._get_range("PER:THR")
+
+    @period_threshold_range.setter
+    def period_threshold_range(self, value: float) -> None:
+        self._set_range("PER", "PER:THR", value)
 
     @property
     def dry_circuit_enabled(self) -> bool:
@@ -595,13 +616,14 @@ class KeithleyDMM7510(SCPIMixin, Instrument):
         values={0: "OFF", 25: "ON25", 50: "ON50", 75: "ON75", 100: "ON100", -1: "BLACKOUT"},
         map_values=True,
         cast=str,
+        preprocess_reply=_scalar_reply,
         get_process=_strip_reply,
         check_get_errors=True,
         check_set_errors=True,
     )
 
     @property
-    def terminal_selection(self) -> str:
+    def terminal_selection(self) -> Literal["FRONT", "REAR"]:
         """Get FRONT or REAR terminal selection; it can only be changed physically."""
         return self._query_terminal_selection()
 
@@ -680,7 +702,7 @@ class KeithleyDMM7510(SCPIMixin, Instrument):
     @property
     def reading_count(self) -> int:
         """Control reading count from 1 through 1,000,000 and no greater than the
-        current defbuffer1 capacity."""
+        current defbuffer1 capacity. Do not change it while awaiting a BUS trigger."""
         with _CleanupOnFailure(self):
             response = self.ask(":SENS:COUN?")
             self._raise_queued_errors()
@@ -688,6 +710,8 @@ class KeithleyDMM7510(SCPIMixin, Instrument):
 
     @reading_count.setter
     def reading_count(self, value: int) -> None:
+        if self._pending_mode == "bus_armed":
+            raise DMM7510MeasurementError("Cannot change reading_count while armed.")
         count = _validate_count(value)
         self._preflight_buffer_capacity(count)
         self.write(f":SENS:COUN {count}")
@@ -695,12 +719,9 @@ class KeithleyDMM7510(SCPIMixin, Instrument):
 
     def write(self, command: str, **kwargs: Any) -> None:
         """Write a command and clean up a pending acquisition if it fails."""
-        try:
+        # A failed property write exits before the SCPI error check.
+        with _CleanupOnFailure(self):
             super().write(command, **kwargs)
-        except Exception:
-            # A failed property write exits before the SCPI error check.
-            self._cleanup_after_error()
-            raise
 
     def ask(self, command: str, query_delay: float | None = None) -> str:
         """Query the instrument and clean up a pending acquisition on failure."""
@@ -799,7 +820,7 @@ class KeithleyDMM7510(SCPIMixin, Instrument):
 
         This helper replaces defbuffer1 contents and its acquisition settings.
         :param count: Positive integer count not greater than defbuffer1 capacity.
-        :param timeout: Maximum wait in seconds for completion.
+        :param timeout: Completion polling timeout in seconds.
         """
         normalized_count = _validate_count(count)
         normalized_timeout = self._validate_timeout(timeout)
@@ -873,7 +894,7 @@ class KeithleyDMM7510(SCPIMixin, Instrument):
     def fetch(self, *, timeout: float = 10.0) -> list[float]:
         """Fetch readings for a pending acquisition without initiating or triggering it.
 
-        :param timeout: Maximum wait in seconds for completion.
+        :param timeout: Completion polling timeout in seconds.
         :raises DMM7510MeasurementError: If there is no pending acquisition.
         """
         normalized_timeout = self._validate_timeout(timeout)
@@ -926,7 +947,7 @@ class KeithleyDMM7510(SCPIMixin, Instrument):
             self._disable_after_scpi_error()
             try:
                 errors.extend(self._drain_scpi_errors())
-            except Exception as exc:  # noqa: BLE001
+            except (*_TRANSPORT_ERRORS, DMM7510SCPIError) as exc:
                 log.warning("DMM7510 error cleanup could not drain follow-up errors: %s", exc)
         return errors
 
@@ -1027,29 +1048,57 @@ class KeithleyDMM7510(SCPIMixin, Instrument):
         self.write(f':TRAC:FILL:MODE ONCE, "{_DEFAULT_BUFFER}"')
         self.write(f':TRAC:CLE "{_DEFAULT_BUFFER}"')
 
+    def _poll_query(self, command: str, deadline: _PollDeadline) -> str:
+        """Restore the normal I/O timeout before the acquisition handles a failure."""
+        budget_ms = math.ceil(deadline.remaining() * 1000)
+        try:
+            original = self.adapter.timeout
+        except NotImplementedError:
+            original = budget_ms
+        shorten = original is None or budget_ms < original
+        if shorten:
+            self.adapter.timeout = budget_ms
+        try:
+            # Defer cleanup to the enclosing acquire/fetch until timeout restoration.
+            super().write(command)
+            self.wait_for(None)
+            response = self.read()
+        except VisaIOError as exc:
+            if shorten and exc.error_code == StatusCode.error_timeout:
+                raise TimeoutError(deadline.message) from exc
+            raise
+        finally:
+            if shorten:
+                self.adapter.timeout = original
+        deadline.remaining()
+        return response
+
+    def _poll_status(self, command: str, deadline: _PollDeadline) -> str:
+        response = self._poll_query(command, deadline)
+        errors = self._drain_scpi_errors(deadline)
+        if errors:
+            self._disable_after_scpi_error()
+            self._raise_scpi_errors(errors)
+        deadline.remaining()
+        return response
+
     def _wait_for_buffer_count(self, expected: int, timeout: float) -> None:
-        deadline = time.monotonic() + timeout
+        deadline = _PollDeadline(expected, timeout)
         while True:
-            actual = self.reading_buffer_count
+            response = self._poll_status(':TRAC:ACT? "defbuffer1"', deadline)
+            actual = _parse_int_reply(response)
             if actual > expected:
                 raise DMM7510MeasurementError(
                     f"Expected {expected} readings in defbuffer1; found {actual}."
                 )
             if actual == expected:
                 return
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                raise TimeoutError(
-                    f"Timed out after {timeout:g} s waiting for {expected} DMM7510 readings; "
-                    f"found {actual}."
-                )
-            time.sleep(min(_POLL_INTERVAL_S, remaining))
+            time.sleep(min(_POLL_INTERVAL_S, deadline.remaining()))
 
     def _wait_for_trigger_model(self, expected: int, timeout: float) -> None:
-        deadline = time.monotonic() + timeout
+        deadline = _PollDeadline(expected, timeout)
         while True:
-            response = self.ask(":TRIG:STAT?").strip().upper()
-            self._raise_queued_errors()
+            response = self._poll_status(":TRIG:STAT?", deadline).strip().upper()
             fields = response.split(";")
             if len(fields) != 3 or not fields[0].strip() or not fields[1].strip():
                 raise DMM7510MeasurementError(f"Malformed DMM7510 trigger state {response!r}.")
@@ -1071,12 +1120,7 @@ class KeithleyDMM7510(SCPIMixin, Instrument):
                     )
             if states == ["IDLE", "IDLE"]:
                 return
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                raise TimeoutError(
-                    f"Timed out after {timeout:g} s waiting for {expected} DMM7510 readings."
-                )
-            time.sleep(min(_POLL_INTERVAL_S, remaining))
+            time.sleep(min(_POLL_INTERVAL_S, deadline.remaining()))
 
     def _read_exact_buffer(self, expected: int) -> list[float]:
         actual = self.reading_buffer_count
@@ -1127,27 +1171,21 @@ class KeithleyDMM7510(SCPIMixin, Instrument):
         self._clear_acquisition_state()
         first_error: Exception | None = None
         for command in (":ABOR", ":SENS:TRIG:MEAS:STIM NONE"):
-            error = self._write_best_effort(command)
-            if first_error is None and error is not None:
-                first_error = error
+            try:
+                self.write(command)
+            except _TRANSPORT_ERRORS as exc:
+                if first_error is None:
+                    first_error = exc
         if first_error is not None:
             raise first_error
         self._raise_queued_errors()
-
-    def _write_best_effort(self, command: str) -> Exception | None:
-        try:
-            self.write(command)
-        except Exception as exc:  # noqa: BLE001
-            # Still attempt the other cleanup command after a transport error.
-            return exc
-        return None
 
     def _cleanup_after_error(self) -> None:
         if self._pending_mode is None:
             return
         try:
             self._abort_and_disable_stimulus()
-        except Exception as exc:  # noqa: BLE001
+        except (*_TRANSPORT_ERRORS, DMM7510SCPIError) as exc:
             log.warning("DMM7510 acquisition cleanup failed: %s", exc)
         finally:
             self._clear_acquisition_state()
@@ -1156,10 +1194,14 @@ class KeithleyDMM7510(SCPIMixin, Instrument):
         self._pending_count = None
         self._pending_mode = None
 
-    def _drain_scpi_errors(self) -> list[list[float | str]]:
+    def _drain_scpi_errors(
+        self, deadline: _PollDeadline | None = None
+    ) -> list[list[float | str]]:
         errors: list[list[float | str]] = []
+        command = ":SYST:ERR:NEXT?"
         for _ in range(_SCPI_ERROR_QUEUE_LIMIT):
-            response = self.ask(":SYST:ERR:NEXT?").strip()
+            reply = self.ask(command) if deadline is None else self._poll_query(command, deadline)
+            response = reply.strip()
             try:
                 fields = next(csv.reader([response], skipinitialspace=True))
                 code_value = float(fields[0].strip())
@@ -1180,20 +1222,23 @@ class KeithleyDMM7510(SCPIMixin, Instrument):
         )
 
     def _disable_after_scpi_error(self) -> None:
-        for command in (":ABOR", ":SENS:TRIG:MEAS:STIM NONE"):
-            cleanup_error = self._write_best_effort(command)
-            if cleanup_error is not None:
-                log.warning(
-                    "DMM7510 trigger cleanup failed after an SCPI error: %s", cleanup_error
-                )
         self._clear_acquisition_state()
+        for command in (":ABOR", ":SENS:TRIG:MEAS:STIM NONE"):
+            try:
+                self.write(command)
+            except _TRANSPORT_ERRORS as exc:
+                log.warning("DMM7510 trigger cleanup failed after an SCPI error: %s", exc)
+
+    @staticmethod
+    def _raise_scpi_errors(errors: list[list[float | str]]) -> None:
+        details = "; ".join(f"{error[0]}: {error[1]}" for error in errors)
+        raise DMM7510SCPIError("DMM7510 SCPI errors: " + details)
 
     def _checked_errors(self) -> list[list[float | str]]:
         errors = self.check_errors()
         if errors:
             self._clear_acquisition_state()
-            details = "; ".join(f"{error[0]}: {error[1]}" for error in errors)
-            raise DMM7510SCPIError("DMM7510 SCPI errors: " + details)
+            self._raise_scpi_errors(errors)
         return []
 
     def _raise_queued_errors(self) -> None:
@@ -1211,7 +1256,7 @@ class KeithleyDMM7510(SCPIMixin, Instrument):
             self.check_get_errors()
             return _parse_int_reply(response)
 
-    def _query_terminal_selection(self) -> str:
+    def _query_terminal_selection(self) -> Literal["FRONT", "REAR"]:
         with _CleanupOnFailure(self):
             response = self.ask(":ROUT:TERM?")
             self._raise_queued_errors()
@@ -1279,12 +1324,12 @@ class KeithleyDMM7510(SCPIMixin, Instrument):
         time.sleep(_POST_NPLC_SETTLE_S)
 
 
-def _normalize_terminal(value: str) -> str:
+def _normalize_terminal(value: str) -> Literal["FRONT", "REAR"]:
     terminal = _strip_reply(value)
-    if terminal == "FRON":
+    if terminal in {"FRON", "FRONT"}:
         return "FRONT"
-    if terminal in {"FRONT", "REAR"}:
-        return terminal
+    if terminal == "REAR":
+        return "REAR"
     raise DMM7510MeasurementError(f"Invalid DMM7510 terminal response: {value!r}.")
 
 

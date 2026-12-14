@@ -27,6 +27,8 @@ from __future__ import annotations
 from unittest.mock import Mock
 
 import pytest
+from pyvisa.constants import StatusCode
+from pyvisa.errors import InvalidSession, VisaIOError
 
 from pymeasure.instruments.keithley import KeithleyDMM7510
 from pymeasure.instruments.keithley.keithleydmm7510 import (
@@ -167,6 +169,10 @@ def test_function_property_maps_supported_full_replies_and_aliases(reply, expect
         b'"VOLT:DC:FREQ"',
         b'"VOLT:DC,CURR:DC"',
         b'"CAP"',
+        b'"VOLT:DC',
+        b'VOLT:DC"',
+        b'""VOLT:DC""',
+        b"",
         b'""',
     ],
 )
@@ -785,6 +791,9 @@ def test_bus_trigger_is_separate_from_arm_and_fetch():
     ])
     with expected_protocol(KeithleyDMM7510, pairs) as instrument:
         instrument.arm(2)
+        with pytest.raises(DMM7510MeasurementError, match="reading_count"):
+            instrument.reading_count = 1
+        assert (instrument._pending_mode, instrument._pending_count) == ("bus_armed", 2)
         instrument.trigger()
         assert instrument.fetch() == [-2.0, 3.0]
 
@@ -827,12 +836,16 @@ def test_simple_loop_delay_validation_precedes_capacity_query():
 
 
 def test_buffer_timeout_aborts_and_disables_stimulus(monkeypatch):
-    ticks = iter([0.0, 1.0])
+    now = [0.0]
     monkeypatch.setattr(
         "pymeasure.instruments.keithley.keithleydmm7510.time.monotonic",
-        lambda: next(ticks),
+        lambda: now[0],
     )
-    monkeypatch.setattr("pymeasure.instruments.keithley.keithleydmm7510.time.sleep", Mock())
+
+    def advance(_seconds):
+        now[0] = 1.0
+
+    monkeypatch.setattr("pymeasure.instruments.keithley.keithleydmm7510.time.sleep", advance)
     pairs = _capacity()
     pairs.extend([
         (b":ABOR", None),
@@ -997,3 +1010,188 @@ class TestPendingAcquisitionWriteFailure:
     def test_clears_pending_acquisition_state(self, failed_write):
         instrument, _, _ = failed_write
         assert (instrument._pending_mode, instrument._pending_count) == (None, None)
+
+
+@pytest.mark.parametrize("reply,terminal", [(b"FRON", "FRONT"), (b"FRONT", "FRONT"),
+                                            (b"REAR", "REAR"), (b"OTHER", None)])
+def test_terminal_reply(reply, terminal):
+    with expected_protocol(KeithleyDMM7510, [(b":ROUT:TERM?", reply), _error_ok()]) as meter:
+        if terminal is None:
+            with pytest.raises(DMM7510MeasurementError):
+                _ = meter.terminal_selection
+        else:
+            assert meter.terminal_selection == terminal
+
+
+@pytest.mark.parametrize("name,command,reply", [
+    ("voltage_range", b":SENS:VOLT:RANG?", b"10,20"),
+    ("voltage_range", b":SENS:VOLT:RANG?", b"10,"),
+    ("voltage_range", b":SENS:VOLT:RANG?", b"not-a-number"),
+    ("voltage_range", b":SENS:VOLT:RANG?", b"nan"),
+    ("resistance_range", b":SENS:RES:RANG?", b"inf"),
+    ("frequency_threshold_range", b":SENS:FREQ:THR:RANG?", b""),
+    ("period_threshold_range", b":SENS:PER:THR:RANG?", b"1,2"),
+    ("function", b":SENS:FUNC?", b'"VOLT:DC'),
+])
+def test_bad_property_reply_disarms_pending_acquisition(name, command, reply):
+    pairs = _arm_protocol() + [(command, reply), _error_ok(),
+                               (b":ABOR", None), (b":SENS:TRIG:MEAS:STIM NONE", None),
+                               _error_ok()]
+    with expected_protocol(KeithleyDMM7510, pairs) as meter:
+        meter.arm(2)
+        with pytest.raises(DMM7510MeasurementError):
+            getattr(meter, name)
+        assert (meter._pending_count, meter._pending_mode) == (None, None)
+        with pytest.raises(DMM7510MeasurementError):
+            meter.trigger()
+
+
+@pytest.mark.parametrize("name,command,reply", [
+    ("voltage_autorange", b":SENS:VOLT:RANG:AUTO?", b"ON,OFF"),
+    ("display_brightness", b":DISP:LIGHT:STAT?", b"ON50,ON25"),
+    ("display_brightness", b":DISP:LIGHT:STAT?", b""),
+    ("voltage_autorange", b":SENS:VOLT:RANG:AUTO?", b"1,"),
+])
+def test_scalar_controls_reject_empty_or_extra_fields(name, command, reply):
+    with (
+        expected_protocol(KeithleyDMM7510, [(command, reply)]) as meter,
+        pytest.raises(DMM7510MeasurementError),
+    ):
+        getattr(meter, name)
+
+
+def test_valid_scalar_properties_keep_arm_state_and_types():
+    pairs = _arm_protocol() + [
+        (b":SENS:VOLT:RANG?", b"10"), _error_ok(),
+        (b":SENS:VOLT:RANG:AUTO?", b"ON"), _error_ok(),
+        (b":DISP:LIGHT:STAT?", b"ON50"), _error_ok(),
+        (b":ABOR", None), (b":SENS:TRIG:MEAS:STIM NONE", None), _error_ok(),
+    ]
+    with expected_protocol(KeithleyDMM7510, pairs) as meter:
+        meter.arm(2)
+        assert isinstance(meter.voltage_range, float)
+        assert meter.voltage_autorange is True
+        assert isinstance(meter.display_brightness, int)
+        assert meter._pending_mode == "bus_armed"
+        meter.abort()
+
+
+@pytest.mark.parametrize("first,second", [
+    (OSError("first"), None), (None, InvalidSession()),
+    (VisaIOError(StatusCode.error_timeout), OSError("second")),
+])
+def test_abort_attempts_both_commands_and_retains_first_failure(first, second):
+    with expected_protocol(KeithleyDMM7510, []) as meter:
+        meter._pending_mode, meter._pending_count = "bus_armed", 2
+        meter.write = Mock(side_effect=[first, second])
+        with pytest.raises(type(first or second)) as error:
+            meter.abort()
+        assert error.value is (first or second)
+        assert [c.args[0] for c in meter.write.call_args_list] == [
+            ":ABOR", ":SENS:TRIG:MEAS:STIM NONE",
+        ]
+        assert meter._pending_mode is meter._pending_count is None
+
+
+def test_cleanup_does_not_suppress_programming_errors():
+    with expected_protocol(KeithleyDMM7510, []) as meter:
+        meter._pending_mode = "bus_triggered"
+        meter.write = Mock(side_effect=TypeError("bug"))
+        with pytest.raises(TypeError, match="bug"):
+            meter._cleanup_after_error()
+
+
+@pytest.mark.parametrize("failure", [OSError(), InvalidSession(), DMM7510SCPIError("bad queue")])
+def test_follow_up_error_does_not_hide_original_scpi_error(failure):
+    with expected_protocol(KeithleyDMM7510, []) as meter:
+        meter._pending_mode = "bus_armed"
+        meter._drain_scpi_errors = Mock(side_effect=[[[-200, "original"]], failure])
+        meter.write = Mock(side_effect=[OSError(), None])
+        with pytest.raises(DMM7510SCPIError, match="original"):
+            meter.check_get_errors()
+        assert meter.write.call_count == 2
+        assert meter._pending_mode is None
+
+
+@pytest.mark.parametrize("mode", ["bus_triggered", "simple_loop"])
+@pytest.mark.parametrize("late", [0.1, 1.0])
+def test_late_completion_does_not_fetch_data(monkeypatch, mode, late):
+    now = [0.0]
+    monkeypatch.setattr(
+        "pymeasure.instruments.keithley.keithleydmm7510.time.monotonic", lambda: now[0]
+    )
+    status = ((b":TRIG:STAT?", b"IDLE;IDLE;9") if mode == "simple_loop"
+              else (b':TRAC:ACT? "defbuffer1"', b"2"))
+    pairs = [status, _error_ok(), (b":ABOR", None),
+             (b":SENS:TRIG:MEAS:STIM NONE", None), _error_ok()]
+    with expected_protocol(KeithleyDMM7510, pairs) as meter:
+        meter._pending_mode, meter._pending_count = mode, 2
+        meter.adapter.timeout = 5000
+        read = meter.adapter.read
+        timeouts = []
+
+        def delayed_read(**kwargs):
+            timeouts.append(meter.adapter.timeout)
+            now[0] = 0.04 if len(timeouts) == 1 else late
+            return read(**kwargs)
+
+        monkeypatch.setattr(meter.adapter, "read", delayed_read)
+        with pytest.raises(TimeoutError, match="2 DMM7510 readings"):
+            meter.fetch(timeout=0.1)
+        assert timeouts[0] == 100
+        assert 60 <= timeouts[1] <= 61
+        assert timeouts[2] == meter.adapter.timeout == 5000
+        assert meter._pending_mode is meter._pending_count is None
+
+
+@pytest.mark.parametrize("original", [None, 3000, 10])
+def test_poll_timeout_preserves_shorter_visa_limit_and_restores_before_cleanup(
+    monkeypatch, original
+):
+    monkeypatch.setattr(
+        "pymeasure.instruments.keithley.keithleydmm7510.time.monotonic", lambda: 0.0
+    )
+    pairs = [(b':TRAC:ACT? "defbuffer1"', None), (b":ABOR", None),
+             (b":SENS:TRIG:MEAS:STIM NONE", None), _error_ok()]
+    with expected_protocol(KeithleyDMM7510, pairs) as meter:
+        meter._pending_mode, meter._pending_count = "bus_triggered", 2
+        meter.adapter.timeout = original
+        error = VisaIOError(StatusCode.error_timeout)
+        read = meter.adapter.read
+        observed = []
+
+        def fail_once(**kwargs):
+            observed.append(meter.adapter.timeout)
+            if len(observed) == 1:
+                raise error
+            return read(**kwargs)
+
+        monkeypatch.setattr(meter.adapter, "read", fail_once)
+        with pytest.raises(VisaIOError if original == 10 else TimeoutError) as raised:
+            meter.fetch(timeout=0.1)
+        if original == 10:
+            assert raised.value is error
+        else:
+            assert raised.value.__cause__ is error
+        assert observed == [10 if original == 10 else 100, original]
+        assert meter.adapter.timeout == original
+        assert meter._pending_mode is None
+
+
+def test_polling_without_adjustable_timeout_accepts_on_time_reply(monkeypatch):
+    pairs = _acquire_protocol(2, b"1,2")
+    with expected_protocol(KeithleyDMM7510, pairs) as meter:
+        def unsupported(adapter):
+            raise NotImplementedError
+
+        monkeypatch.setattr(type(meter.adapter), "timeout", property(unsupported))
+        assert meter.acquire(2) == [1.0, 2.0]
+
+
+def test_idle_write_failure_does_not_issue_cleanup(monkeypatch):
+    with expected_protocol(KeithleyDMM7510, []) as meter:
+        write = Mock(side_effect=OSError("idle failure"))
+        monkeypatch.setattr(meter.adapter, "write", write)
+        with pytest.raises(OSError, match="idle failure"):
+            meter.display_brightness = 50
+        assert write.call_count == 1
