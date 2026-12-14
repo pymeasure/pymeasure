@@ -38,12 +38,6 @@ def b2910bl(connected_device_address):
 
 
 def test_connected_device_has_exact_b2910bl_identity(b2910bl):
-    verified_model = False
-    try:
-        model_fields = b2910bl.id.split(",")
-        assert len(model_fields) >= 2
-        assert model_fields[1].strip() == "B2910BL"
-        verified_model = True
-    finally:
-        if verified_model:
-            b2910bl.ch1.output_enabled = False
+    model_fields = b2910bl.id.split(",")
+    assert len(model_fields) >= 2
+    assert model_fields[1].strip() == "B2910BL"

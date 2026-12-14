@@ -102,6 +102,7 @@ def add_config(protocol, mode, source_value, compliance, nplc=0.1, voltage_range
         add_write(protocol, f":ARM1:{action}:SOURce AINT")
         add_write(protocol, f":TRIGger1:{action}:COUNt 1")
         add_write(protocol, f":TRIGger1:{action}:SOURce AINT")
+        add_write(protocol, f":TRIGger1:{action}:DELay 0")
 
 
 def add_prepare_read_point(protocol, mode, source_setting=0.0):
@@ -117,6 +118,7 @@ def add_prepare_read_point(protocol, mode, source_setting=0.0):
         add_write(protocol, f":ARM1:{action}:SOURce AINT")
         add_write(protocol, f":TRIGger1:{action}:COUNt 1")
         add_write(protocol, f":TRIGger1:{action}:SOURce AINT")
+        add_write(protocol, f":TRIGger1:{action}:DELay 0")
     add_write(protocol, ":FORMat:DATA ASCii")
     add_write(protocol, ":FORMat:ELEMents:SENSe VOLT,CURR,SOUR")
     add_checked_query(protocol, ":SOURce1:FUNCtion:MODE?", mode)
@@ -393,7 +395,9 @@ def test_boolean_properties_reject_multiple_response_fields(attribute, command):
 def test_native_voltage_and_current_measurement_properties(
     attribute, command, response, expected
 ):
-    protocol = [(command, response), ("SYST:ERR?", NO_ERROR)]
+    protocol = []
+    add_write(protocol, ":FORMat:DATA ASCii")
+    add_checked_query(protocol, command, response)
     with expected_protocol(KeysightB2910BL, protocol) as instrument:
         assert getattr(instrument.ch1, attribute) == expected
 
@@ -858,6 +862,7 @@ def test_safe_low_voltage_headers_forward_rendered_command_unchanged(
     [
         ("OUTP:STAT ON", _LOW_ACTIVE_VOLTAGE_QUERIES),
         ("FUNC:MODE VOLT", _LOW_SOURCE_MODE_QUERIES),
+        (":SOUR1:FUNC:MODE VOLTage", _LOW_SOURCE_MODE_QUERIES),
         ("VOLT:RANG:AUTO ON", _LOW_ACTIVE_VOLTAGE_QUERIES),
     ],
 )
@@ -874,6 +879,7 @@ def test_guard_queries_allow_safe_abbreviated_commands_to_forward(command, queri
     ("command", "queries"),
     [
         ("FUNC:MODE CURR", _CURRENT_MODE_VOLTAGE_QUERIES),
+        (":FUNC:MODE CURRent", _CURRENT_MODE_VOLTAGE_QUERIES),
         (
             "OUTP:STAT ON",
             ((":SOURce1:FUNCtion:MODE?", "CURR"),) + _CURRENT_MODE_VOLTAGE_QUERIES,
@@ -1120,6 +1126,7 @@ def test_sweep_output_state_query_failure_still_requests_output_off():
     add_checked_query(protocol, ":OUTPut1?", "0")
     with expected_protocol(KeysightB2910BL, protocol) as instrument:
         adapter = instrument.adapter
+        assert isinstance(adapter, ProtocolAdapter)
         original_read = adapter.read
         query_failed = False
 
@@ -1130,8 +1137,10 @@ def test_sweep_output_state_query_failure_still_requests_output_off():
                 raise TimeoutError("output-state query timeout")
             return original_read(**kwargs)
 
-        adapter.read = fail_output_state_query_once
-        with pytest.raises(TimeoutError, match="output-state query timeout"):
+        with (
+            patch.object(adapter, "read", fail_output_state_query_once),
+            pytest.raises(TimeoutError, match="output-state query timeout"),
+        ):
             instrument.ch1.sweep_voltage([0.1], 0.01)
 
 
@@ -1234,6 +1243,7 @@ def test_sweep_transport_timeout_still_requests_and_verifies_output_off():
     add_checked_query(protocol, ":OUTPut1?", "0")
     with expected_protocol(KeysightB2910BL, protocol) as instrument:
         adapter = instrument.adapter
+        assert isinstance(adapter, ProtocolAdapter)
         original_read = adapter.read
         timeout_used = False
 
@@ -1244,8 +1254,10 @@ def test_sweep_transport_timeout_still_requests_and_verifies_output_off():
                 raise TimeoutError("read timeout")
             return original_read(**kwargs)
 
-        adapter.read = fail_read_once
-        with pytest.raises(TimeoutError, match="read timeout"):
+        with (
+            patch.object(adapter, "read", fail_read_once),
+            pytest.raises(TimeoutError, match="read timeout"),
+        ):
             instrument.ch1.sweep_voltage([0.1], 0.01)
 
 
@@ -1270,3 +1282,115 @@ def test_scpi_error_queue_is_actionable_on_a_property_set():
         RuntimeError, match="-222: Data out of range"
     ):
         instrument.ch1.output_enabled = False
+
+
+@pytest.mark.parametrize("attribute", ["voltage", "current"])
+def test_ascii_setup_error_prevents_spot_measurement(attribute):
+    protocol = [(":FORMat:DATA ASCii", None), ("SYST:ERR?", '-100,"Error"'),
+                ("SYST:ERR?", NO_ERROR)]
+    with expected_protocol(KeysightB2910BL, protocol) as instrument, pytest.raises(RuntimeError):
+        getattr(instrument.ch1, attribute)
+
+
+@pytest.mark.parametrize("action", ["ACQuire", "TRANsient"])
+def test_delay_reset_error_stops_before_read(action):
+    protocol = []
+    add_prepare_read_point(protocol, "VOLT")
+    stop = protocol.index((f":TRIGger1:{action}:DELay 0", None))
+    protocol[stop + 1:] = [("SYST:ERR?", '-100,"Error"'), ("SYST:ERR?", NO_ERROR)]
+    with expected_protocol(KeysightB2910BL, protocol) as instrument, pytest.raises(RuntimeError):
+        instrument.ch1.read_point()
+
+
+@pytest.mark.parametrize("suffix,sign", [("POS", 1), ("NEG", -1), ("POSitive", 1),
+                                         ("LEVel:NEGative", -1)])
+@pytest.mark.parametrize("level,tripped", [(42, None), (42.01, "1"), (100, "0")])
+def test_polarity_specific_voltage_limits(suffix, sign, level, tripped):
+    command = f":SENS1:VOLT:DC:PROT:{suffix}\t{sign * level}"
+    protocol = []
+    if tripped is not None:
+        add_interlock_query(protocol, tripped)
+    if tripped != "1":
+        protocol.append((command, None))
+    with expected_protocol(KeysightB2910BL, protocol) as instrument:
+        if tripped == "1":
+            with pytest.raises(RuntimeError, match="interlock"):
+                instrument.ch1.write(command)
+        else:
+            instrument.ch1.write(command)
+
+
+@pytest.mark.parametrize("function", ["VOLT:DC", "CURR", "CURRent:DC", "RES", "RESistance"])
+@pytest.mark.parametrize("frequency,value,valid", [
+    ("50", "0.0004", True), ("50", "100", True), ("50", "101", False),
+    ("60", "0.0004", False), ("60", "0.00048", True), ("60", "120", True),
+    ("60", "DEFault", True),
+])
+def test_fixed_nplc_all_sense_functions(function, frequency, value, valid):
+    header = f":SENS1:{function}:NPLC"
+    protocol = []
+    if value == "DEFault":
+        add_checked_query(protocol, f"{header}? DEFault", "0.1")
+    add_checked_query(protocol, ":SYSTem:LFRequency?", frequency)
+    if valid:
+        add_write(protocol, ":SENSe1:VOLTage:DC:APERture:AUTO 0")
+        add_write(protocol, ":SENSe1:VOLTage:DC:NPLCycles:AUTO 0")
+        protocol.append((f"{header} {value}", None))
+    with expected_protocol(KeysightB2910BL, protocol) as instrument:
+        if valid:
+            instrument.ch1.write(f"{header} {value}")
+        else:
+            with pytest.raises(ValueError, match="outside the native range"):
+                instrument.ch1.write(f"{header} {value}")
+
+
+@pytest.mark.parametrize("header,symbol,reply", [
+    (":SOUR:VOLT", "DEF", "0"), (":VOLT:TRIG", "MINimum", "-100"),
+    (":SENS:VOLT:PROT:POS", "MAX", "100"),
+])
+def test_symbolic_voltage_checked_before_forwarding(header, symbol, reply):
+    protocol = []
+    add_checked_query(protocol, f"{header}? {symbol}", reply)
+    if reply == "0":
+        protocol.append((f"{header} {symbol}", None))
+    else:
+        add_interlock_query(protocol, "1")
+    with expected_protocol(KeysightB2910BL, protocol) as instrument:
+        if reply == "0":
+            instrument.ch1.write(f"{header} {symbol}")
+        else:
+            with pytest.raises(RuntimeError, match="interlock"):
+                instrument.ch1.write(f"{header} {symbol}")
+
+
+def test_invalid_symbolic_response_prevents_write():
+    with (
+        expected_protocol(KeysightB2910BL, [(":VOLT? MAX", "nan")]) as instrument,
+        pytest.raises(ValueError, match="Non-finite"),
+    ):
+        instrument.ch1.write(":VOLT MAX")
+
+
+def test_symbolic_range_has_no_native_parameterized_query():
+    with expected_protocol(KeysightB2910BL, []) as instrument, pytest.raises(ValueError):
+        instrument.ch1.write(":VOLT:RANG MAX")
+
+
+@pytest.mark.parametrize("command", [":SENS:RES:NPLC:AUTO 1", ":SENS:CURR:NPLC?"])
+def test_fixed_nplc_guard_does_not_match_auto_or_query(command):
+    with expected_protocol(KeysightB2910BL, [(command, None)]) as instrument:
+        instrument.ch1.write(command)
+
+
+def test_invalid_source_mode_not_forwarded():
+    with expected_protocol(KeysightB2910BL, []) as instrument, pytest.raises(ValueError):
+        instrument.ch1.write(":FUNC:MODE UNKNOWN")
+
+
+@pytest.mark.parametrize("command", [":SENS:VOLT:PROT:NEG -100", ":VOLT:TRIG 100"])
+def test_malformed_interlock_response_blocks_target_command(command):
+    with (
+        expected_protocol(KeysightB2910BL, [(":SYSTem:INTerlock:TRIPped?", "bad")]) as instrument,
+        pytest.raises(ValueError),
+    ):
+        instrument.ch1.write(command)

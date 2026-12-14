@@ -317,10 +317,13 @@ _SENSE_VOLTAGE_PREFIX = (
 )
 _SENSE_VOLTAGE_PROTECTION_HEADER = re.compile(
     rf"{_SENSE_VOLTAGE_PREFIX}:{_scpi_keyword('PROTection')}"
-    rf"{_optional_scpi_nodes('LEVel', 'BOTH')}"
+    rf"{_optional_scpi_node('LEVel')}"
+    rf"(?::(?:BOTH|{_scpi_keyword('POSitive')}|{_scpi_keyword('NEGative')}))?"
 )
-_SENSE_VOLTAGE_NPLC_HEADER = re.compile(
-    rf"{_SENSE_VOLTAGE_PREFIX}:{_scpi_keyword('NPLCycles')}"
+_SENSE_NPLC_HEADER = re.compile(
+    rf"{_scpi_keyword('SENSe')}(?:1)?:"
+    rf"(?:(?:{_scpi_keyword('VOLTage')}|{_scpi_keyword('CURRent')}){_optional_scpi_node('DC')}"
+    rf"|{_scpi_keyword('RESistance')}):{_scpi_keyword('NPLCycles')}"
 )
 
 _GUARDED_HEADER_PATTERNS = (
@@ -330,8 +333,8 @@ _GUARDED_HEADER_PATTERNS = (
     (_SOURCE_VOLTAGE_TRIGGERED_HEADER, "voltage_value"),
     (_SENSE_VOLTAGE_PROTECTION_HEADER, "voltage_value"),
     (_SOURCE_VOLTAGE_RANGE_AUTO_HEADER, "voltage_autorange"),
-    (_SOURCE_VOLTAGE_RANGE_HEADER, "voltage_value"),
-    (_SENSE_VOLTAGE_NPLC_HEADER, "nplc"),
+    (_SOURCE_VOLTAGE_RANGE_HEADER, "voltage_range"),
+    (_SENSE_NPLC_HEADER, "nplc"),
 )
 
 
@@ -644,6 +647,7 @@ class B2910BLChannel(Channel):
     @property
     def voltage(self) -> float:
         """Measure the voltage in Volts with the instrument's one-shot DC measurement."""
+        self._write_checked(":FORMat:DATA ASCii")
         reading = _parse_sample(self.ask(":MEASure:VOLTage:DC? (@1)"), 1)[0]
         self.check_get_errors()
         return reading
@@ -651,6 +655,7 @@ class B2910BLChannel(Channel):
     @property
     def current(self) -> float:
         """Measure the current in Amperes with the instrument's one-shot DC measurement."""
+        self._write_checked(":FORMat:DATA ASCii")
         reading = _parse_sample(self.ask(":MEASure:CURRent:DC? (@1)"), 1)[0]
         self.check_get_errors()
         return reading
@@ -674,25 +679,39 @@ class B2910BLChannel(Channel):
         if guard_kind == "output_enable" and normalized_parameter in ("1", "ON"):
             self._check_active_high_voltage()
         elif guard_kind == "source_mode":
-            mode = _parse_mode(normalized_parameter)
+            aliases = {"VOLTAGE": "VOLT", "CURRENT": "CURR"}
+            mode = _parse_mode(aliases.get(normalized_parameter, normalized_parameter))
             limit = self._query_number(
                 ":SENSe1:VOLTage:DC:PROTection:LEVel?" if mode == "CURR"
                 else ":SOURce1:VOLTage:LEVel:IMMediate:AMPLitude?"
             )
             if abs(limit) > HIGH_VOLTAGE_THRESHOLD:
                 self._require_closed_interlock()
-        elif guard_kind == "voltage_value":
-            if abs(_parse_float(parameter)) > HIGH_VOLTAGE_THRESHOLD:
+        elif guard_kind in ("voltage_value", "voltage_range"):
+            # Native VOLT:RANG? only returns the current range, without arguments.
+            voltage = (
+                _parse_float(parameter)
+                if guard_kind == "voltage_range"
+                else self._resolve_parameter(header, parameter)
+            )
+            if abs(voltage) > HIGH_VOLTAGE_THRESHOLD:
                 self._require_closed_interlock()
         elif guard_kind == "voltage_autorange" and normalized_parameter in ("1", "ON"):
             self._check_active_high_voltage()
         elif guard_kind == "nplc":
-            integration = _parse_float(parameter)
+            integration = self._resolve_parameter(header, parameter)
             self._validate_native_nplc(integration)
             self._write_checked(":SENSe1:VOLTage:DC:APERture:AUTO 0")
             self._write_checked(":SENSe1:VOLTage:DC:NPLCycles:AUTO 0")
 
         self.parent.write(rendered, **kwargs)
+
+    def _resolve_parameter(self, header: str, parameter: str) -> float:
+        """Resolve documented symbolic levels before applying numeric guards."""
+        token = parameter.strip()
+        if token.upper() in {"MIN", "MINIMUM", "MAX", "MAXIMUM", "DEF", "DEFAULT"}:
+            return self._query_number(f"{header}? {token}")
+        return _parse_float(token)
 
     def _query_number(self, command: str) -> float:
         """Read and parse one numeric value without changing the instrument."""
@@ -851,6 +870,7 @@ class B2910BLChannel(Channel):
             self._write_checked(f":ARM1:{action}:SOURce AINT")
             self._write_checked(f":TRIGger1:{action}:COUNt 1")
             self._write_checked(f":TRIGger1:{action}:SOURce AINT")
+            self._write_checked(f":TRIGger1:{action}:DELay 0")
 
     def configure_voltage(
         self,
