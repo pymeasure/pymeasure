@@ -396,6 +396,48 @@ def test_acquire_one_returns_list():
         assert instrument.acquire(1) == [100.0]
 
 
+@pytest.mark.parametrize("count", [50_000, 50_001, 2_000_000])
+def test_arm_checks_mem_only_above_standard_capacity(count):
+    protocol: list[tuple[str, str | None]] = []
+    if count > 50_000:
+        protocol.append(("*OPT?", "0,0,DIG,MEM"))
+    protocol.extend(_checked_writes(
+        "ABOR", "TRIG:SOUR BUS", f"SAMP:COUN {count}", "TRIG:COUN 1",
+        "TRIG:DEL:AUTO ON", "INIT",
+    ))
+    with expected_protocol(Keysight34465A, protocol) as instrument:
+        instrument.arm(count)
+        assert instrument._expected_readings == count
+
+
+@pytest.mark.parametrize("samples,triggers", [(50_001, 1), (25_001, 2), (2_000_001, 1)])
+def test_arm_rejects_overflow_before_discarding_pending_readings(samples, triggers):
+    protocol = [("*OPT?", "0,0,DIG,0")] if samples * triggers <= 2_000_000 else []
+    with expected_protocol(Keysight34465A, protocol) as instrument:
+        instrument._expected_readings = 2
+        with pytest.raises(ValueError, match="MEM|capacity"):
+            instrument.arm(samples, triggers)
+        assert instrument._expected_readings == 2
+
+
+@pytest.mark.parametrize("reply", ["1", "1,2,3"])
+def test_bus_fetch_rejects_wrong_count(reply):
+    with expected_protocol(
+        Keysight34465A,
+        [
+            *_checked_writes(
+                "ABOR", "TRIG:SOUR BUS", "SAMP:COUN 2", "TRIG:COUN 1",
+                "TRIG:DEL:AUTO ON", "INIT", "*TRG", "FORM:DATA ASC",
+            ),
+            ("FETC?", reply), _NO_ERROR,
+        ],
+    ) as instrument:
+        instrument.arm(2)
+        instrument.trigger()
+        with pytest.raises(ConnectionError):
+            instrument.fetch()
+
+
 def test_bus_arm_trigger_fetch_order():
     # The manual's BUS example uses INIT, *TRG, FETC?; see PDF p. 202.
     with expected_protocol(

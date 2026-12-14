@@ -56,7 +56,8 @@ _DIG_NPLC_VALUES = (0.001, 0.002, 0.006)
 _TRIGGER_SOURCES = ("IMM", "EXT", "BUS")
 _ALL_TRIGGER_SOURCES = (*_TRIGGER_SOURCES, "INT")
 _MAX_HARDWARE_COUNT = 1_000_000_000
-_MAX_CONVENIENCE_SAMPLES = 50_000
+_STANDARD_CAPACITY = 50_000
+_MEM_CAPACITY = 2_000_000
 
 
 class _MeasurementFunction(StrEnum):
@@ -208,9 +209,9 @@ class Keysight34465A(SCPIMixin, Instrument):
 
     :meth:`acquire` accepts a positive integer count of up to 50,000 readings, the
     reading memory capacity without the optional MEM feature.
-    The hardware sample and trigger counts used by :meth:`arm` range from 1 to 1e9.
-    Reading memory holds 50,000 readings without MEM or 2,000,000 with MEM. Counts
-    above the available capacity can overwrite older readings.
+    Individual hardware sample and trigger counts range from 1 to 1e9.
+    Before aborting a previous acquisition, :meth:`arm` checks that their product
+    fits in reading memory (50,000 readings, or 2,000,000 with MEM).
 
     :meth:`arm` aborts the prior acquisition, sets up the BUS trigger source,
     counts, and delay, and sends ``INIT``. Call :meth:`trigger` once per requested
@@ -568,7 +569,8 @@ class Keysight34465A(SCPIMixin, Instrument):
         :param trigger_count: Finite hardware triggers, from 1 to 1e9.
         :param trigger_delay: Optional trigger delay in seconds from 0 to approximately 3600.
             If omitted, automatic trigger delay is restored.
-        :raises ValueError: If either count or the trigger delay is invalid.
+        :raises ValueError: If a count or delay is invalid or the total exceeds reading
+            memory (50,000 readings without MEM or 2,000,000 with MEM).
         :raises RuntimeError: If the instrument reports an SCPI command error.
         """
         sample_count = _validate_count(sample_count, (1, _MAX_HARDWARE_COUNT))
@@ -578,6 +580,11 @@ class Keysight34465A(SCPIMixin, Instrument):
             if trigger_delay is None
             else _validate_delay(trigger_delay, (0.0, 3600.0))
         )
+        total = sample_count * trigger_count
+        if total > _MEM_CAPACITY:
+            raise ValueError(f"Requested {total} readings exceed memory capacity ({_MEM_CAPACITY})")
+        if total > _STANDARD_CAPACITY:
+            self._require_option("MEM", f"Acquiring {total} readings")
         self._start_acquisition("BUS", sample_count, trigger_count, delay)
 
     def trigger(self) -> None:
@@ -620,7 +627,7 @@ class Keysight34465A(SCPIMixin, Instrument):
         :raises ValueError: If the count or delay is invalid.
         :raises RuntimeError: If the instrument reports an SCPI command error.
         """
-        sample_count = _validate_count(sample_count, (1, _MAX_CONVENIENCE_SAMPLES))
+        sample_count = _validate_count(sample_count, (1, _STANDARD_CAPACITY))
         delay = None if trigger_delay is None else _validate_delay(trigger_delay, (0.0, 3600.0))
         self._start_acquisition("IMM", sample_count, 1, delay)
         return self._fetch_readings(sample_count)
