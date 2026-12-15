@@ -266,3 +266,20 @@ def test_trigger_coupling_round_trip(coupling):
     ) as inst:
         inst.trigger_coupling = coupling
         assert inst.trigger_coupling == coupling
+
+
+def test_trigger_level_set():
+    with expected_protocol(
+        RigolDS1000Z,
+        [(b":TRIG:EDGE:LEV 1.5", None)],
+    ) as inst:
+        inst.trigger_level = 1.5
+
+
+def test_trigger_level_get():
+    with expected_protocol(
+        RigolDS1000Z,
+        [(b":TRIG:EDGE:LEV?", b"1.65\n")],
+    ) as inst:
+        assert inst.trigger_level == pytest.approx(1.65)
+
