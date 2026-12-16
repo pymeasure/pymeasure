@@ -73,7 +73,6 @@ class UNITUDP6933B(SCPIMixin, Instrument):
         values=(0, 5),
     )
 
-    # Hardware returns ON/OFF strings, so cast=str prevents numeric response parsing.
     output_enabled = Instrument.control(
         "OUTP?",
         "OUTP %s",
