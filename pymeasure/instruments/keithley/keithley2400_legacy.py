@@ -4,12 +4,12 @@ from warnings import warn
 
 import numpy as np
 
-from pymeasure.instruments import Instrument, SCPIMixin
 from pymeasure.errors import RangeException
-from pymeasure.instruments.validators import truncated_range, strict_discrete_set
+from pymeasure.instruments import Instrument, SCPIMixin
+from pymeasure.instruments.common_base import identity
+from pymeasure.instruments.validators import strict_discrete_set, truncated_range
 
 from .buffer import KeithleyBuffer
-
 
 log = logging.getLogger(__name__)
 log.addHandler(logging.NullHandler())
@@ -288,24 +288,28 @@ class Keithley2400Legacy(KeithleyBuffer, SCPIMixin, Instrument):
         ":CALC3:FORM MEAN;:CALC3:DATA?;",
         """ Get the calculated means for voltage, current, and resistance from the buffer data
         as a list (list of floats). """,
+        get_process_list=identity,
     )
 
     maximums = Instrument.measurement(
         ":CALC3:FORM MAX;:CALC3:DATA?;",
         """ Get the calculated maximums for voltage, current, and resistance from the buffer data
         as a list (list of floats). """,
+        get_process_list=identity,
     )
 
     minimums = Instrument.measurement(
         ":CALC3:FORM MIN;:CALC3:DATA?;",
         """ Get the calculated minimums for voltage, current, and resistance from the buffer data
         as a list (list of floats). """,
+        get_process_list=identity,
     )
 
     standard_devs = Instrument.measurement(
         ":CALC3:FORM SDEV;:CALC3:DATA?;",
         """ Get the calculated standard deviations for voltage, current, and resistance from the
         buffer data as a list (list of floats). """,
+        get_process_list=identity,
     )
 
     ###########
@@ -709,7 +713,9 @@ class Keithley2400Legacy(KeithleyBuffer, SCPIMixin, Instrument):
         else:
             currents = np.linspace(startI, stopI, num)
             self.write(":SOUR:SWE:DIR UP")
-        self.connection.timeout = 30.0
+        # Set a timeout of 30000 ms (30 s) for every adapter; the read sweep below takes
+        # several seconds.
+        self.adapter.timeout = 30000
         self.enable_source()
         data = self.values(":READ?")
 

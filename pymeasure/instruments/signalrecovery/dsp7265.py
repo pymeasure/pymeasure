@@ -26,11 +26,13 @@
 # Libraries / modules
 # =============================================================================
 
-from .dsp_base import DSPBase
-from pymeasure.instruments import Instrument
-from pymeasure.instruments.validators import strict_range
 import logging
 from time import sleep
+
+from pymeasure.instruments import Instrument
+from pymeasure.instruments.validators import strict_range
+
+from .dsp_base import DSPBase
 
 # =============================================================================
 # Logging
@@ -97,6 +99,10 @@ class DSP7265(DSPBase):
             name,
             **kwargs
         )
+
+    def reset(self):
+        """Restore default instrument settings while preserving communications."""
+        self.write("ADF 1")
 
     # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
     # Additional properties

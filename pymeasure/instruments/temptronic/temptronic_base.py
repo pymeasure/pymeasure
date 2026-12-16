@@ -39,13 +39,10 @@ No automatic safety measures are part of this driver implementation.
 """
 import logging
 import time
-from pymeasure.instruments import Instrument, SCPIUnknownMixin
-from pymeasure.instruments.validators import (strict_discrete_set,
-                                              truncated_range,
-                                              strict_range
-                                              )
-
 from enum import IntFlag
+
+from pymeasure.instruments import Instrument, SCPIUnknownMixin
+from pymeasure.instruments.validators import strict_discrete_set, strict_range, truncated_range
 
 log = logging.getLogger(__name__)  # https://docs.python.org/3/howto/logging.html#library-config
 log.addHandler(logging.NullHandler())
@@ -564,8 +561,6 @@ class ATSBase(SCPIUnknownMixin, Instrument):
         """
         self.write("RSTO")
 
-        return self
-
     def enter_cycle(self):
         """Enter Cycle by sending ``RMPC 1``.
 
@@ -574,8 +569,6 @@ class ATSBase(SCPIUnknownMixin, Instrument):
         """
         self.write("RMPC 1")
 
-        return self
-
     def enter_ramp(self):
         """Enter Ramp by sending ``RMPS 0``.
 
@@ -583,16 +576,12 @@ class ATSBase(SCPIUnknownMixin, Instrument):
         """
         self.write("RMPS 0")
 
-        return self
-
     def clear(self):
         """Clear device-specific errors.
 
         See :attr:`~.error_code` for further information.
         """
         self.write("CLER")
-
-        return self
 
     def next_setpoint(self):
         """Step to the next setpoint during temperature cycling.
@@ -782,7 +771,7 @@ class ATSBase(SCPIUnknownMixin, Instrument):
         :returns: :class:`ErrorCode`
         """
         code = self.error_code
-        if not code == 0:
+        if code != 0:
             log.warning('%s', code)
         return code
 

@@ -13,7 +13,7 @@ New features are added to the development version of PyMeasure, hosted on `GitHu
 .. _Git version control: https://git-scm.com/
 .. _GitHub Desktop: https://git-scm.com/downloads
 
-Make sure :code:`git --version` works from comand line. If you are using Github Desktop, you may need to add Git to your path in each terminal window.
+Make sure :code:`git --version` works from command line. If you are using Github Desktop, you may need to add Git to your path in each terminal window.
 On windows anaconda prompt it would be :code:`set PATH="C:\Users\<USERNAME>\AppData\Local\GitHubDesktop\app-<#######>\resources\app\git\cmd";%PATH%`
 
 In order to add your feature, you need to first `fork`_ PyMeasure. This will create a copy of the repository under your GitHub account.
@@ -24,7 +24,9 @@ The instructions below assume that you have set up Anaconda, as described in the
 
 .. _their documentation: https://help.github.com/desktop/
 
-Clone your fork of PyMeasure :code:`your-github-username/pymeasure`. In the following terminal commands replace your desired path and GitHub username.
+After forking, check that :code:`pymeasure` appears in your GitHub account. To clone your fork,
+replace :code:`your-github-username` below with your own GitHub username and
+:code:`/path/for/code` with the folder where you want to keep the clone.
 
 .. code-block:: bash
 

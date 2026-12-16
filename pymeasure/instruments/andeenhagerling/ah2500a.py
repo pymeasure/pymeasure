@@ -22,11 +22,12 @@
 # THE SOFTWARE.
 #
 
+import logging
 import math
 import re
-import logging
 
 from pymeasure.instruments import Instrument
+from pymeasure.instruments.instrument import AdapterType
 from pymeasure.instruments.validators import strict_range
 
 log = logging.getLogger(__name__)
@@ -40,16 +41,21 @@ class AH2500A(Instrument):
         r"[FHZ0-9.=\s]*C=\s*(-?[0-9.]+)\s*PF L=\s*(-?[0-9.]+)\s*NS V=\s*(-?[0-9.]+)\s*V")
     _renumeric = re.compile(r'[-+]?(\d*\.?\d+)')
 
-    def __init__(self, adapter, name=None, timeout=3000,
-                 write_termination="\n", read_termination="\n",
-                 **kwargs):
+    def __init__(
+        self,
+        adapter: AdapterType,
+        name: str = "Andeen Hagerling 2500A Precision Capacitance Bridge",
+        timeout: int = 3000,
+        write_termination: str = "\n",
+        read_termination: str = "\n",
+        **kwargs,
+    ):
         super().__init__(
             adapter,
-            name or "Andeen Hagerling 2500A Precision Capacitance Bridge",
+            name,
             write_termination=write_termination,
             read_termination=read_termination,
             timeout=timeout,
-            includeSCPI=False,
             **kwargs
         )
         self._triggered = False
@@ -65,6 +71,7 @@ class AH2500A(Instrument):
         values in units of pF and nS. The used measurement voltage is returned
         as third value.""",
         # lambda function is needed here since AH2500A is otherwise undefined
+        cast=str,
         get_process=lambda v: AH2500A._parse_reply(v),
     )
 
@@ -77,11 +84,13 @@ class AH2500A(Instrument):
         values=[0, 15],
         # typical replies: "VOLTAGE    HIGHEST= 15.0    V" or
         # "VOLTAGE HIGHEST 1.00    V"
-        get_process=lambda v: float(AH2500A._renumeric.search(v).group(0)),
+        # A lambda is needed here since AH2500A is otherwise undefined in the class body.
+        get_process=lambda v: AH2500A._parse_numeric(v),
+        cast=str,
     )
 
     @classmethod
-    def _parse_reply(cls, string):
+    def _parse_reply(cls, string: str) -> tuple[float, ...]:
         """
         parse reply string from Andeen Hagerling capacitance bridges.
 
@@ -101,9 +110,17 @@ class AH2500A(Instrument):
             log.warning("Excess noise, check your experiment setup")
             return (math.nan, math.nan, math.nan)
         else:  # some unknown return string (e.g. misconfigured units)
-            raise Exception(f'Returned string "{string}" could not be parsed')
+            raise ValueError(f'Returned string "{string}" could not be parsed')
 
-    def trigger(self):
+    @classmethod
+    def _parse_numeric(cls, string: str) -> float:
+        """Parse the first numeric value of an instrument reply string."""
+        match = cls._renumeric.search(string)
+        if match is None:
+            raise ValueError(f'Returned string "{string}" could not be parsed')
+        return float(match.group(0))
+
+    def trigger(self) -> None:
         """
         Triggers a new measurement without blocking and waiting for the return
         value.
@@ -111,7 +128,7 @@ class AH2500A(Instrument):
         self.write("TRG")
         self._triggered = True
 
-    def triggered_caplossvolt(self):
+    def triggered_caplossvolt(self) -> tuple[float, ...]:
         """
         reads the measurement value after the device was triggered by the
         trigger function.
@@ -121,4 +138,4 @@ class AH2500A(Instrument):
                 "Device not triggered, trigger manually for better timing")
             self.trigger()
         self._triggered = False
-        return AH2500A._parse_reply(self.read())
+        return self._parse_reply(self.read())

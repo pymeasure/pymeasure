@@ -5,7 +5,7 @@ Making a measurement
 .. role:: python(code)
     :language: python
 
-This tutorial will walk you through using PyMeasure to acquire a current-voltage (IV) characteristic using a Keithley 2400. Even if you don't have access to this instrument, this tutorial will explain the method for making measurements with PyMeasure. First we describe using a simple script to make the measurement. From there, we show how :mod:`Procedure <pymeasure.experiment.procedure>` objects greatly simplify the workflow, which leads to making the measurement with a graphical interface. 
+This tutorial will walk you through using PyMeasure to acquire a current-voltage (IV) characteristic using a Keithley 2400. Even if you don't have access to this instrument, this tutorial will explain the method for making measurements with PyMeasure. First we describe using a simple script to make the measurement. From there, we show how :mod:`Procedure <pymeasure.experiment.procedure>` objects greatly simplify the workflow, which leads to making the measurement with a graphical interface.
 
 Using scripts
 =============
@@ -40,7 +40,7 @@ These steps are expressed in code as follows. ::
     current_range = 10e-3  # in Amps
     compliance_voltage = 10  # in Volts
     measure_nplc = 0.1  # Number of power line cycles
-    voltage_range = 1  # in VOlts
+    voltage_range = 1  # in Volts
 
     # Connect and configure the instrument
     sourcemeter = Keithley2400("GPIB::24")
@@ -86,7 +86,7 @@ Running this example script will execute the measurement and save the data to a 
 * Input parameters are not associated with the data that is saved
 * Data is not plotted during the execution (nor at all in this case)
 * Data is only saved upon successful completion, which is otherwise lost
-* Canceling a running measurement causes the system to end in a undetermined state
+* Canceling a running measurement causes the system to end in an undetermined state
 * Exceptions also end the system in an undetermined state
 
 The :class:`Procedure <pymeasure.experiment.procedure.Procedure>` class allows us to solve all of these issues. The next section introduces the :class:`Procedure <pymeasure.experiment.procedure.Procedure>` class and shows how to modify our script example to take advantage of these features.
@@ -133,7 +133,7 @@ The data is broadcast to any number of listeners by using the :code:`emit` metho
 Data with the :python:`'results'` topic and the proper data columns will be recorded to a file.
 The sleep function in our example provides two very useful features.
 The first is to delay the execution of the next lines of code by the time argument in units of seconds.
-The seconds is that during this delay time, the CPU is free to perform other code.
+The second is that during this delay time, the CPU is free to perform other code.
 Successful measurements often require the intelligent use of sleep to deal with instrument delays and ensure that the CPU is not hogged by a single script.
 After our delay, we check to see if the Procedure should stop by calling :python:`self.should_stop()`.
 By checking this flag, the Procedure will react to a user canceling the procedure execution.
@@ -148,7 +148,7 @@ If your :python:`startup` method is very time-consuming, it is also recommended 
     for pixel, intensity in zip(pixels, intensities):
         self.emit('results', {'Pixel': pixel, 'Intensity': intensity})
 
-   The downside to this method is that it is cumbersome to write and can be slow when the array of data is large. Instead it is possible to emit the data as as a whole: ::
+   The downside to this method is that it is cumbersome to write and can be slow when the array of data is large. Instead it is possible to emit the data as a whole: ::
 
     intensities = self.ccd.capture()  # Assume this function returns a list of intensities for each pixel
     pixels = np.arange(len(intensities))
@@ -170,7 +170,7 @@ Running Procedures
 A Procedure is run by a Worker object. The Worker executes the Procedure in a separate Python thread, which allows other code to execute in parallel to the procedure (e.g. a graphical user interface). In addition to performing the measurement, the Worker spawns a Recorder object, which listens for the :python:`'results'` topic in data emitted by the Procedure, and writes those lines to a data file. The Results object provides a convenient abstraction to keep track of where the data should be stored, the data in an accessible form, and the Procedure that pertains to those results.
 
 We first construct a Results object for our Procedure. ::
-    
+
     from pymeasure.experiment import Results
 
     data_filename = 'example.csv'

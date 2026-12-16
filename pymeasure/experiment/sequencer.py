@@ -22,19 +22,108 @@
 # THE SOFTWARE.
 #
 
+from __future__ import annotations
+
+import ast
 import logging
+import operator
 import re
+from collections.abc import Callable
 from itertools import product
+from typing import Any
 
 import numpy as np
 
 log = logging.getLogger(__name__)
 log.addHandler(logging.NullHandler())
 
+_BINARY_OPERATORS: dict[type[ast.operator], Callable[[Any, Any], Any]] = {
+    ast.Add: operator.add,
+    ast.Sub: operator.sub,
+    ast.Mult: operator.mul,
+    ast.Div: operator.truediv,
+    ast.FloorDiv: operator.floordiv,
+    ast.Mod: operator.mod,
+    ast.Pow: operator.pow,
+}
+
+_UNARY_OPERATORS: dict[type[ast.unaryop], Callable[[Any], Any]] = {
+    ast.UAdd: operator.pos,
+    ast.USub: operator.neg,
+}
+
+
+def _eval_safe_ast_node(node: ast.AST, namespace: dict[str, Any]) -> Any:
+    """Evaluate a restricted AST expression node against an allowlisted namespace."""
+    if isinstance(node, ast.Constant):
+        if isinstance(node.value, (int, float, complex, str, bool)) or node.value is None:
+            return node.value
+        raise SequenceEvaluationError(
+            f"Unsupported constant type in sequence expression: {type(node.value).__name__}"
+        )
+    if isinstance(node, ast.List):
+        return [_eval_safe_ast_node(elt, namespace) for elt in node.elts]
+    if isinstance(node, ast.Tuple):
+        return tuple(_eval_safe_ast_node(elt, namespace) for elt in node.elts)
+    if isinstance(node, ast.UnaryOp):
+        unary_op = _UNARY_OPERATORS.get(type(node.op))
+        if unary_op is None:
+            raise SequenceEvaluationError(
+                f"Unsupported unary operator in sequence expression: {type(node.op).__name__}"
+            )
+        return unary_op(_eval_safe_ast_node(node.operand, namespace))
+    if isinstance(node, ast.BinOp):
+        binary_op = _BINARY_OPERATORS.get(type(node.op))
+        if binary_op is None:
+            raise SequenceEvaluationError(
+                f"Unsupported binary operator in sequence expression: {type(node.op).__name__}"
+            )
+        return binary_op(
+            _eval_safe_ast_node(node.left, namespace),
+            _eval_safe_ast_node(node.right, namespace),
+        )
+    if isinstance(node, ast.Name):
+        if not isinstance(node.ctx, ast.Load) or node.id not in namespace:
+            raise NameError(f"name '{node.id}' is not defined")
+        value = namespace[node.id]
+        if callable(value):
+            raise SequenceEvaluationError(
+                f"Function '{node.id}' must be called in sequence expressions"
+            )
+        return value
+    if isinstance(node, ast.Call):
+        return _eval_safe_call(node, namespace)
+    raise SequenceEvaluationError(
+        f"Unsupported syntax element in sequence expression: {type(node).__name__}"
+    )
+
+
+def _eval_safe_call(node: ast.Call, namespace: dict[str, Any]) -> Any:
+    """Evaluate a direct call to an allowlisted callable with no star/double-star unpacking."""
+    if not isinstance(node.func, ast.Name):
+        raise SequenceEvaluationError(
+            "Only direct calls to allowed sequence functions are supported"
+        )
+    if node.func.id not in namespace:
+        raise NameError(f"name '{node.func.id}' is not defined")
+    func = namespace[node.func.id]
+    if not callable(func):
+        raise TypeError(f"'{node.func.id}' object is not callable")
+    args = [_eval_safe_ast_node(arg, namespace) for arg in node.args]
+    kwargs: dict[str, Any] = {}
+    for kw in node.keywords:
+        if kw.arg is None:
+            raise SequenceEvaluationError(
+                "Keyword argument unpacking is not supported in sequence expressions"
+            )
+        if kw.arg in kwargs:
+            raise SyntaxError(f"keyword argument repeated: {kw.arg}")
+        kwargs[kw.arg] = _eval_safe_ast_node(kw.value, namespace)
+    return func(*args, **kwargs)
+
 
 class SequenceEvaluationError(Exception):
     """Raised when the evaluation of a sequence string goes wrong."""
-    pass
 
 
 class SequenceItem:
@@ -45,25 +134,27 @@ class SequenceItem:
         2: "expression",
     }
 
-    def __init__(self, level, parameter, expression, parent):
+    def __init__(
+        self, level: int, parameter: str, expression: str, parent: SequenceItem | None
+    ) -> None:
         self.level = level
         self.parameter = parameter
         self.expression = expression
         self.parent = parent
 
-    def __getitem__(self, idx):
+    def __getitem__(self, idx: int | Any):
         if idx in self.column_map:
             return getattr(self, self.column_map[idx])
         else:
             return super().__getitem__(idx)
 
-    def __setitem__(self, idx, value):
+    def __setitem__(self, idx: int | Any, value) -> None:
         if idx in self.column_map:
-            return setattr(self, self.column_map[idx], value)
+            setattr(self, self.column_map[idx], value)
         else:
-            return super().__setitem__(idx, value)
+            super().__setitem__(idx, value)
 
-    def __str__(self):
+    def __str__(self) -> str:
         return "{} \"{}\", \"{}\"".format("-" * (self.level + 1), self.parameter, self.expression)
 
 
@@ -133,14 +224,16 @@ class SequenceHandler:
         'tanh': np.tanh,
     }
 
-    def __init__(self, valid_inputs=(), file_obj=None):
-        self._sequences = []
+    def __init__(self, valid_inputs=(), file_obj=None) -> None:
+        self._sequences: list[SequenceItem] = []
         self.valid_inputs = valid_inputs
         if file_obj:
             self.load(file_obj)
 
     @staticmethod
-    def eval_string(string, name=None, depth=None, log_enabled=True):
+    def eval_string(
+        string: str, name: str | None = None, depth: int | None = None, log_enabled: bool = True
+    ):
         """
         Evaluate the given string. The string is evaluated using a list of
         pre-defined functions that are deemed safe to use, to prevent the
@@ -158,9 +251,12 @@ class SequenceHandler:
         evaluated_string = None
         if len(string) > 0:
             try:
-                evaluated_string = eval(
-                    string, {"__builtins__": None}, SequenceHandler.SAFE_FUNCTIONS
+                tree = ast.parse(string.lstrip(), mode="eval")
+                evaluated_string = _eval_safe_ast_node(
+                    tree.body, SequenceHandler.SAFE_FUNCTIONS
                 )
+            except SequenceEvaluationError:
+                raise
             except TypeError:
                 if log_enabled:
                     log.error("TypeError, likely a typo in one of the " +
@@ -177,7 +273,7 @@ class SequenceHandler:
                               f"for parameter '{name}', depth {depth}")
                 raise SequenceEvaluationError("ValueError, likely wrong function argument")
             except Exception as e:
-                raise SequenceEvaluationError(e)
+                raise SequenceEvaluationError(e) from e
         else:
             if log_enabled:
                 log.error("No sequence entered for " +
@@ -201,8 +297,8 @@ class SequenceHandler:
 
         return idx, level
 
-    def add_node(self, name, parent_seq_item=None):
-        """ Add a node under the parent identified by parent_seq_item """
+    def add_node(self, name: str, parent_seq_item=None) -> tuple[SequenceItem, int]:
+        """Add a node under the parent identified by parent_seq_item"""
         parent_idx, level = self._get_idx(parent_seq_item)
 
         seq_item = SequenceItem(level + 1,
@@ -274,7 +370,7 @@ class SequenceHandler:
 
         return seq_item.parent, self.get_children_order(seq_item.parent)
 
-    def set_data(self, seq_item, row, column, value):
+    def set_data(self, seq_item, row: int, column: int, value) -> bool:
         """ Set data for node identified by seq_item """
 
         idx, _ = self._get_idx(seq_item)
@@ -285,7 +381,7 @@ class SequenceHandler:
         self._sequences[idx][column] = value
         return True
 
-    def load(self, file_obj, append=False):
+    def load(self, file_obj, append: bool = False) -> None:
         """
         Read and parse a sequence stored in a file.
 
@@ -320,7 +416,7 @@ class SequenceHandler:
                 pass
             elif (level <= parent_level):
                 # Find parent
-                current_parent = current_parent.parent
+                current_parent = None if current_parent is None else current_parent.parent
                 while current_parent is not None:
                     if level == (current_parent.level + 1):
                         break
@@ -342,7 +438,7 @@ class SequenceHandler:
         # No errors, update internal data
         self._sequences = _sequences
 
-    def save(self, file_obj):
+    def save(self, file_obj) -> None:
         """ Save modified sequence to file stream
 
         :param file_obj: file object
@@ -350,7 +446,7 @@ class SequenceHandler:
 
         file_obj.write("\n".join(str(item) for item in self._sequences))
 
-    def parameters_sequence(self, names_map=None):
+    def parameters_sequence(self, names_map: dict[str, str] | None = None) -> list[dict]:
         """
         Generate a list of parameters from the sequence tree.
 

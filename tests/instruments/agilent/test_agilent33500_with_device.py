@@ -22,12 +22,12 @@
 # THE SOFTWARE.
 #
 
-import pytest
-from pymeasure.instruments.agilent.agilent33500 import Agilent33500
 from math import pi, sin
 
+import pytest
 
-pytest.skip('Only works with connected hardware', allow_module_level=True)
+from pymeasure.instruments.agilent.agilent33500 import Agilent33500
+
 # from pyvisa.errors import VisaIOError
 
 ############
@@ -35,10 +35,10 @@ pytest.skip('Only works with connected hardware', allow_module_level=True)
 ############
 
 
-@pytest.fixture(scope="session")
-def generator():
+@pytest.fixture(scope="module")
+def generator(connected_device_address):
     try:
-        generator = Agilent33500("TCPIP::192.168.225.208::inst0::INSTR")
+        generator = Agilent33500(connected_device_address)
     except OSError:
         print("Not able to connect to waveform generator")
         assert False

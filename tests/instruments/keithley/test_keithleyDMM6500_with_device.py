@@ -22,8 +22,10 @@
 # THE SOFTWARE.
 #
 
-import pytest
 import logging
+
+import pytest
+
 from pymeasure.instruments.keithley import KeithleyDMM6500
 
 log = logging.getLogger(__name__)
@@ -118,7 +120,7 @@ SCREEN_DISPLAY_SELS = (
 @pytest.fixture(scope="module")
 def dmm6500(connected_device_address):
     instr = KeithleyDMM6500(connected_device_address)
-    instr.adapter.connection.timeout = 10000
+    instr.adapter.timeout = 10000
     return instr
 
 

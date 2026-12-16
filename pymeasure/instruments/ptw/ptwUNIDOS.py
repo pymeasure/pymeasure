@@ -23,38 +23,39 @@
 #
 
 
-import logging
 import json
+import logging
 import warnings
 from typing import Any
 
-from pymeasure.adapters import Adapter
-from pymeasure.instruments import Instrument
-from pymeasure.instruments.validators import (strict_discrete_set,
-                                              strict_range)
+from pymeasure.instruments import AdapterType, Instrument, cast_or_str
+from pymeasure.instruments.validators import strict_discrete_set, strict_range
 
 log = logging.getLogger(__name__)
 log.addHandler(logging.NullHandler())
+
+
+def load_json_data(values: list[str]) -> dict[str, Any]:
+    return json.loads(",".join(values))
 
 
 class ptwUNIDOS(Instrument):
     """A class representing the PTW UNIDOS Tango/Romeo dosemeters."""
 
     def __init__(self,
-                 adapter: Adapter | int | str,
+                 adapter: AdapterType,
                  name: str = "PTW UNIDOS dosemeter",
                  **kwargs: Any) -> None:
         super().__init__(
             adapter,
             name,
             read_termination="\r\n",
-            includeSCPI=False,
             timeout=20000,
             encoding="utf8",
             **kwargs
         )
 
-    def read(self) -> str:
+    def read(self, **kwargs) -> str:
         """Read the device response and check for errors.
 
         :return: Read string with semicolons replaced by comma
@@ -62,7 +63,7 @@ class ptwUNIDOS(Instrument):
         :raises: *ValueError* for error response or *ConnectionError* for an unknown error
         """
 
-        got = super().read()
+        got = super().read(**kwargs)
 
         if got.startswith("E"):
             error_code = got.replace(";", "").strip()
@@ -91,14 +92,14 @@ wrong format of the parameter",
                 "E96": "Timeout"
                 }
 
-            if error_code in errors.keys():
+            if error_code in errors:
                 error_text = f"{error_code}, {errors[error_code]}"
                 raise ValueError(error_text)
             else:
                 raise ConnectionError(f"Unknown read error. Received: {got}")
 
         else:
-            command, sep, response = got.partition(";")  # command is removed from response
+            _command, _sep, response = got.partition(";")  # command is removed from response
             return response.replace(";", ",")
 
     def check_set_errors(self) -> list[str]:
@@ -115,7 +116,7 @@ wrong format of the parameter",
     def errorflags_to_text(self, flags: str) -> list[str]:
         """Convert the error flags to the error message(s).
 
-        :param str flags:
+        :param flags:
         """
 
         err_txt = ["Overload at current measurement",
@@ -135,9 +136,8 @@ wrong format of the parameter",
         err_code = int(flags, 0)
 
         for n in range(len(err_txt)):
-            if err_code & (2**n):
-                if err_txt[n] is not None:
-                    err_msg.append(err_txt[n])
+            if err_code & (2**n) and err_txt[n] is not None:
+                err_msg.append(err_txt[n])
 
         return err_msg
 
@@ -153,7 +153,7 @@ wrong format of the parameter",
         self.ask("CHR")
 
     def hold(self) -> None:
-        """Set the measurment to HOLD state.
+        """Set the measurement to HOLD state.
 
         .. note:: Write permission is required.
         """
@@ -232,7 +232,8 @@ wrong format of the parameter",
         """,
         validator=strict_discrete_set,
         values=["LOW", "MEDIUM", "HIGH"],
-        check_set_errors=True
+        check_set_errors=True,
+        cast=str,
         )
 
     id = Instrument.measurement(
@@ -240,7 +241,8 @@ wrong format of the parameter",
         """Get the dosemeter ID (list[str]).
 
         .. [name, type number, firmware version, hardware revision]
-        """
+        """,
+        cast=str,
         )
 
     integration_time = Instrument.control(
@@ -256,7 +258,8 @@ wrong format of the parameter",
 
     mac_address = Instrument.measurement(
         "MAC",
-        """Get the dosemeter MAC address (str)."""
+        """Get the dosemeter MAC address (str).""",
+        cast=str,
         )
 
     measurement_result = Instrument.measurement(
@@ -273,6 +276,7 @@ wrong format of the parameter",
                     ``voltage``,
                     ``error``
         """,
+        cast=cast_or_str(float),
         get_process_list=lambda v: {
             "status": v[0],
             "charge": float(str(v[1]) + str(v[2])),
@@ -293,7 +297,8 @@ wrong format of the parameter",
         """,
         validator=strict_discrete_set,
         values=["VERY_LOW", "LOW", "MEDIUM", "HIGH"],
-        check_set_errors=True
+        check_set_errors=True,
+        cast=str,
         )
 
     range_max = Instrument.measurement(
@@ -305,6 +310,7 @@ wrong format of the parameter",
                     ``doserate``,
                     ``timebase``
         """,
+        cast=cast_or_str(float),
         get_process_list=lambda v: {
             "range": v[0],
             "current": float(str(v[1]) + str(v[2])),
@@ -324,6 +330,7 @@ wrong format of the parameter",
                     ``doserate``,
                     ``timebase``
         """,
+        cast=cast_or_str(float),
         get_process_list=lambda v: {
             "range": v[0],
             "charge": float(str(v[1]) + str(v[2])),
@@ -345,6 +352,7 @@ wrong format of the parameter",
                     ``medium``,
                     ``high``
         """,
+        cast=cast_or_str(float),
         get_process_list=lambda v: {
             "status": v[0],
             "time_remaining": v[1],
@@ -369,7 +377,8 @@ wrong format of the parameter",
         ``MEAS``, ``HOLD``, ``INT``, ``INTHLD``, ``ZERO``, ``AUTO``,
         ``AUTO_MEAS``, ``AUTO_HOLD``, ``EOM``, ``WAIT``, ``INIT``,
         ``ERROR``, ``SELF_TEST`` or ``TST``
-        """
+        """,
+        cast=str,
         )
 
     tfi = Instrument.measurement(
@@ -377,7 +386,8 @@ wrong format of the parameter",
         """Get the telegram failure information (str).
 
         The property provides information about the last failed command with HTTP request.
-        """
+        """,
+        cast=str,
         )
 
     autostart_enabled = Instrument.control(
@@ -386,7 +396,8 @@ wrong format of the parameter",
         validator=strict_discrete_set,
         map_values=True,
         values={True: "true", False: "false"},
-        check_set_errors=True
+        check_set_errors=True,
+        cast=str,
         )
 
     autoreset_enabled = Instrument.control(
@@ -395,7 +406,8 @@ wrong format of the parameter",
         validator=strict_discrete_set,
         map_values=True,
         values={True: "true", False: "false"},
-        check_set_errors=True
+        check_set_errors=True,
+        cast=str,
         )
 
     electrical_units_enabled = Instrument.control(
@@ -404,7 +416,8 @@ wrong format of the parameter",
         validator=strict_discrete_set,
         map_values=True,
         values={True: "true", False: "false"},
-        check_set_errors=True
+        check_set_errors=True,
+        cast=str,
         )
 
     voltage = Instrument.control(
@@ -430,9 +443,10 @@ wrong format of the parameter",
         validator=strict_discrete_set,
         values=[True, False],
         set_process=lambda v: "" if (v) else f";{int(v)}",  # "TOK" = request write permission
-                                                            # "TOK;0" = release write permision
+                                                            # "TOK;0" = release write permission
                                                             # "TOK;1" = get status
-        get_process_list=lambda v: True if (v[1] == "true") else False,
+        cast=str,
+        get_process_list=lambda v: v[1] == "true",
         check_set_errors=True
         )
 
@@ -444,6 +458,7 @@ wrong format of the parameter",
                      ``time_remaining``,
                      ``time_total``
         """,
+        cast=cast_or_str(float),
         get_process_list=lambda v: {"status": v[0], "time_remaining": v[1], "time_total": v[2]},
     )
 
@@ -490,7 +505,7 @@ wrong format of the parameter",
         if guid.upper() in ["", "ALL"]:
             d_rec = self.ask("RDA")
         else:
-            guid, comma, d_rec = self.ask(f"RDR;{guid}").partition(",")
+            guid, _comma, d_rec = self.ask(f"RDR;{guid}").partition(",")
 
         return json.loads(d_rec)  # str -> dict
 
@@ -502,7 +517,8 @@ wrong format of the parameter",
                     ``ipv4``,
                     ``ipv6``
         """,
-        get_process_list=lambda v: json.loads(",".join(v))  # list -> str -> dict
+        cast=str,
+        get_process_list=load_json_data,
         )
 
     measurement_history = Instrument.measurement(
@@ -518,7 +534,7 @@ wrong format of the parameter",
         """,
         cast=str,
         get_process=lambda v: json.loads(v) if v != "[]" else [],
-        get_process_list=lambda v: json.loads(",".join(v)),
+        get_process_list=load_json_data,
         )
 
     measurement_parameters = Instrument.measurement(
@@ -540,7 +556,8 @@ wrong format of the parameter",
                     ``triggerReset``,
                     ``triggerSensitivity``
         """,
-        get_process_list=lambda v: json.loads(",".join(v))  # list -> str -> dict
+        cast=str,
+        get_process_list=load_json_data,
         )
 
     system_info = Instrument.measurement(
@@ -560,7 +577,8 @@ wrong format of the parameter",
                     ``testTemperature``,
                     ``typeNumber``
         """,
-        get_process_list=lambda v: json.loads(",".join(v))  # list -> str -> dict
+        cast=str,
+        get_process_list=load_json_data,
         )
 
     system_settings = Instrument.measurement(
@@ -577,7 +595,8 @@ wrong format of the parameter",
                     ``timezone``,
                     ``volume``
         """,
-        get_process_list=lambda v: json.loads(",".join(v))  # list -> str -> dict
+        cast=str,
+        get_process_list=load_json_data,
         )
 
     wlan_config = Instrument.measurement(
@@ -587,5 +606,6 @@ wrong format of the parameter",
         :dict keys: ``enabled``,
                     ``ssid``
         """,
-        get_process_list=lambda v: json.loads(",".join(v))  # list -> str -> dict
+        cast=str,
+        get_process_list=load_json_data,
         )

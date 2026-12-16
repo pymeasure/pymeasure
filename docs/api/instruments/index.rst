@@ -50,6 +50,8 @@ Instruments by manufacturer:
    keithley/index
    kepco/index
    keysight/index
+   koheron/index
+   korad/index
    kuhneelectronic/index
    lakeshore/index
    lecroy/index
@@ -72,6 +74,7 @@ Instruments by manufacturer:
    santec/index
    siglenttechnologies/index
    signalrecovery/index
+   smaract/index
    spellmanhv/index
    srs/index
    tcpowerconversion/index
