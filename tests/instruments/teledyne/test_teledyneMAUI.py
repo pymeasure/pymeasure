@@ -1,7 +1,7 @@
 #
 # This file is part of the PyMeasure package.
 #
-# Copyright (c) 2013-2025 PyMeasure Developers
+# Copyright (c) 2013-2026 PyMeasure Developers
 #
 # Permission is hereby granted, free of charge, to any person obtaining a copy
 # of this software and associated documentation files (the "Software"), to deal
@@ -30,7 +30,7 @@ from pymeasure.test import expected_protocol
 
 INVALID_CHANNELS = ["INVALID_SOURCE", "C1 C2", "C1 MATH", "C1234567", "CHANNEL"]
 VALID_CHANNELS = [('C1', 'C1'), ('CHANNEL2', 'C2'), ('ch 3', 'C3'), ('chan 4', 'C4'),
-                  ('\tC3\t', 'C3'), (' math ', 'MATH')]
+                  ('\tC3\t', 'C3'), (' math ', 'MATH'), (' line ', 'LINE')]
 
 
 def test_init():
@@ -81,11 +81,11 @@ def test_bwlimit():
              (b"BWL?", b"C1,ON"),
              ]
     ) as instr:
-        instr.ch_1.bwlimit = "OFF"
+        instr.ch_1.bwlimit = "OFF"  # type: ignore
         assert instr.bwlimit["C1"] == "OFF"
-        instr.ch_1.bwlimit = "200MHZ"
+        instr.ch_1.bwlimit = "200MHZ"  # type: ignore
         assert instr.bwlimit["C1"] == "200MHZ"
-        instr.ch_1.bwlimit = "ON"
+        instr.ch_1.bwlimit = "ON"  # type: ignore
         assert instr.bwlimit["C1"] == "ON"
 
 

@@ -1,7 +1,8 @@
+# ruff: file-ignore[BLE001]
 #
 # This file is part of the PyMeasure package.
 #
-# Copyright (c) 2013-2025 PyMeasure Developers
+# Copyright (c) 2013-2026 PyMeasure Developers
 # pyvirtualbench library: Copyright (c) 2015 Charles Armstrap <charles@armstrap.org>
 #
 # Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -27,15 +28,20 @@
 
 import logging
 import re
+
 # ctypes only required for VirtualBench_Direct class
-from ctypes import (c_int, cdll, byref)
-from datetime import datetime, timezone, timedelta
+from ctypes import byref, c_int, cdll
+from datetime import UTC, datetime, timedelta
+from typing import NoReturn
+
 import numpy as np
 import pandas as pd
 
 from pymeasure.instruments.validators import (
-    strict_discrete_set, strict_discrete_range,
-    truncated_discrete_set, strict_range
+    strict_discrete_range,
+    strict_discrete_set,
+    strict_range,
+    truncated_discrete_set,
 )
 
 log = logging.getLogger(__name__)
@@ -73,7 +79,7 @@ class VirtualBench_Direct(pyvb.PyVirtualBench):
         if (status != pyvb.Status.SUCCESS):
             raise pyvb.PyVirtualBenchException(status, self.nilcicapi,
                                                self.library_handle)
-        log.info("Initializing %s." % self.name)
+        log.info(f"Initializing {self.name}.")
 
     def __del__(self):
         """ Ensures the connection is closed upon deletion
@@ -81,7 +87,7 @@ class VirtualBench_Direct(pyvb.PyVirtualBench):
         self.release()
 
 
-class VirtualBench():
+class VirtualBench:
     """ Represents National Instruments Virtual Bench main frame.
 
     Subclasses implement the functionalities of the different modules:
@@ -114,7 +120,7 @@ class VirtualBench():
         self.device_name = device_name
         self.name = name
         self.vb = pyvb.PyVirtualBench(self.device_name)
-        log.info("Initializing %s." % self.name)
+        log.info(f"Initializing {self.name}.")
 
     def __del__(self):
         """ Ensures the connection is closed upon deletion
@@ -125,7 +131,7 @@ class VirtualBench():
     def shutdown(self):
         ''' Finalize the VirtualBench library.
         '''
-        log.info("Shutting down %s" % self.name)
+        log.info(f"Shutting down {self.name}")
         self.vb.release()
         self.isShutdown = True
 
@@ -143,8 +149,7 @@ class VirtualBench():
         :rtype: (int, float)
         """
         if not isinstance(timestamp, pyvb.Timestamp):
-            raise ValueError("{} is not a VirtualBench Timestamp object"
-                             .format(timestamp))
+            raise TypeError(f"{timestamp} is not a VirtualBench Timestamp object")
         return self.vb.convert_timestamp_to_values(timestamp)
 
     def convert_values_to_timestamp(self, seconds_since_1970,
@@ -172,7 +177,7 @@ class VirtualBench():
         (seconds_since_1970,
          fractional_seconds) = self.convert_timestamp_to_values(timestamp)
         fractional_seconds = timedelta(seconds=fractional_seconds)
-        return (datetime.fromtimestamp(seconds_since_1970, timezone.utc) +
+        return (datetime.fromtimestamp(seconds_since_1970, UTC) +
                 fractional_seconds)
 
     def collapse_channel_string(self, names_in):
@@ -186,7 +191,7 @@ class VirtualBench():
         :rtype: (str, int)
         """
         if not isinstance(names_in, str):
-            raise ValueError(f"{names_in} is not a string")
+            raise TypeError(f"{names_in} is not a string")
         return self.vb.collapse_channel_string(names_in)
 
     def expand_channel_string(self, names_in):
@@ -267,7 +272,7 @@ class VirtualBench():
         self.dmm = self.DigitalMultimeter(self.vb, reset=reset,
                                           vb_name=self.name)
 
-    class VirtualBenchInstrument():
+    class VirtualBenchInstrument:
         def __init__(self, acquire_instr, reset,
                      instr_identifier, vb_name=''):
             """Initialize instrument of VirtualBench device.
@@ -287,7 +292,7 @@ class VirtualBench():
             self._vb_handle = acquire_instr.__self__
             self._device_name = self._vb_handle.device_name
             self.name = (vb_name + " " + instr_identifier.upper()).strip()
-            log.info("Initializing %s." % self.name)
+            log.info(f"Initializing {self.name}.")
             self._instrument_handle = acquire_instr(self._device_name, reset)
             self.isShutdown = False
 
@@ -302,7 +307,7 @@ class VirtualBench():
             during the session. If output is enabled on any channels, they
             remain in their current state.
             '''
-            log.info("Shutting down %s" % self.name)
+            log.info(f"Shutting down {self.name}")
             self._instrument_handle.release()
             self.isShutdown = True
 
@@ -331,7 +336,7 @@ class VirtualBench():
             (self._line_names, self._line_numbers) = self.validate_lines(
                 lines, return_single_lines=True, validate_init=False)
             # Create DIO Instance
-            log.info("Initializing %s." % self.name)
+            log.info(f"Initializing {self.name}.")
             self.dio = self._vb_handle.acquire_digital_input_output(
                 self._line_names, reset)
             # for methods provided by super class
@@ -364,7 +369,7 @@ class VirtualBench():
             :rtype: str, optional (str, list)
             """
 
-            def error(lines=lines):
+            def error(lines=lines) -> NoReturn:
                 raise ValueError(
                     f"Line specification {lines} is not valid!")
 
@@ -379,15 +384,16 @@ class VirtualBench():
                 else:
                     # split off line number by last '/'
                     try:
-                        (device, line) = re.match(
-                            r'(.*)(?:/)(.+)',
-                            line).groups()
+                        match = re.match(r'(.*)(?:/)(.+)', line)
+                        if match is None:
+                            error()
+                        (device, line) = match.groups()
                     except IndexError:
                         error()
                 if (line == 'trig') and (device == self._device_name):
                     single_lines.append('trig')
                     return_lines.append(self._device_name + '/' + line)
-                elif int(line) in range(0, 8):
+                elif int(line) in range(8):
                     line = int(line)
                     single_lines.append(line)
                     # validate device name: either 'dig' or 'device_name/dig'
@@ -395,23 +401,25 @@ class VirtualBench():
                         pass
                     else:
                         try:
-                            device = re.match(
+                            match = re.match(
                                 r'(VB[0-9]{4}-[0-9a-zA-Z]{7})(?:/dig)',
-                                device).groups()[0]
+                                device)
+                            if match is None:
+                                error()
+                            device = match.groups()[0]
                         except (IndexError, KeyError):
                             error()
                         # device_name has to match
-                        if not device == self._device_name:
+                        if device != self._device_name:
                             error()
                     # constructing line references for output
                     return_lines.append((self._device_name + '/dig/%d') % line)
                 else:
                     error()
                 # check if lines are initialized
-                if validate_init is True:
-                    if line not in self._line_numbers:
-                        raise ValueError(
-                            f"Digital Line {line} is not initialized")
+                if validate_init is True and line not in self._line_numbers:
+                    raise ValueError(
+                        f"Digital Line {line} is not initialized")
 
             # create comma separated channel string
             return_lines = ', '.join(return_lines)
@@ -837,7 +845,7 @@ class VirtualBench():
             ''' Transitions the session from the Stopped state to the Running
             state.
             '''
-            log.info("%s START" % self.name)
+            log.info(f"{self.name} START")
             self.fgen.run()
 
         def self_calibrate(self):
@@ -850,7 +858,7 @@ class VirtualBench():
             ''' Transitions the acquisition from either the Triggered or
             Running state to the Stopped state.
             '''
-            log.info("%s STOP" % self.name)
+            log.info(f"{self.name} STOP")
             self.fgen.stop()
 
         def reset_instrument(self):
@@ -926,37 +934,42 @@ class VirtualBench():
             :return: Channel string
             :rtype: str
             """
-            def error(channel=channel):
+            def error(channel=channel) -> NoReturn:
                 raise ValueError(
                     f"Channel specification {channel} is not valid!")
             channels = self._vb_handle.expand_channel_string(channel)[0]
             channels = channels.split(', ')
             return_value = []
-            for channel in channels:
+            for channel_element in channels:
                 # split off lines by last '/'
                 try:
-                    (device, channel) = re.match(
-                        r'(.*)(?:/)(.+)', channel).groups()
+                    match = re.match(r'(.*)(?:/)(.+)', channel_element)
+                    if match is None:
+                        error()
+                    (device, channel_element) = match.groups()
                 except Exception:
                     error()
                 # validate numbers in range 1-2
-                if not int(channel) in range(1, 3):
+                if int(channel_element) not in range(1, 3):
                     error()
                 # validate device name: either 'mso' or 'device_name/mso'
                 if device == 'mso':
                     pass
                 else:
                     try:
-                        device = re.match(
+                        match = re.match(
                             r'(VB[0-9]{4}-[0-9a-zA-Z]{7})(?:/)(.+)',
-                            device).groups()[0]
+                            device)
+                        if match is None:
+                            error()
+                        device = match.groups()[0]
                     except Exception:
                         error()
                     # device_name has to match
-                    if not device == self._device_name:
+                    if device != self._device_name:
                         error()
                 # constructing line references for output
-                return_value.append('mso/' + channel)
+                return_value.append('mso/' + channel_element)
 
             return_value = ', '.join(return_value)
             return_value = self._vb_handle.collapse_channel_string(
@@ -1323,8 +1336,7 @@ class VirtualBench():
 
             number_of_samples = int(self.sample_rate *
                                     self.acquisition_time) + 1
-            if not number_of_samples == (len(analog_data_out) /
-                                         analog_data_stride):
+            if number_of_samples != len(analog_data_out) / analog_data_stride:
                 # try updating timing parameters
                 self.query_timing()
                 number_of_samples = int(self.sample_rate *
@@ -1338,12 +1350,12 @@ class VirtualBench():
             pretrigger_samples = int(self.sample_rate * self.pretrigger_time)
             times = (
                 list(range(-pretrigger_samples, 0))
-                + list(range(0, number_of_samples - pretrigger_samples)))
-            times = [list(map(lambda x: x * 1 / self.sample_rate, times))]
+                + list(range(number_of_samples - pretrigger_samples)))
+            times = [[x * 1 / self.sample_rate for x in times]]
 
             np_array = np.array(analog_data_out)
             np_array = np.split(np_array, analog_data_stride)
-            np_array = np.append(np.array(times), np_array, axis=0)
+            np_array = np.append(np.array(times), np_array, axis=0)  # pyright: ignore[reportArgumentType, reportCallIssue]
             np_array = np.transpose(np_array)
             return pd.DataFrame(data=np_array)
 
@@ -1469,7 +1481,7 @@ class VirtualBench():
             self.ps.enable_tracking(enable_tracking)
 
         def read_output(self, channel):
-            ''' Reads the voltage and current levels and outout mode of the
+            ''' Reads the voltage and current levels and output mode of the
             specified channel.
             '''
             channel = self.validate_channel(channel)

@@ -9,6 +9,8 @@ This section contains specific documentation on the Stanford Research Systems (S
 .. toctree::
    :maxdepth: 2
 
+   dc205
+   ldc500series
    sr510
    sr570
    sr830

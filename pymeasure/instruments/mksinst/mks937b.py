@@ -1,7 +1,7 @@
 #
 # This file is part of the PyMeasure package.
 #
-# Copyright (c) 2013-2025 PyMeasure Developers
+# Copyright (c) 2013-2026 PyMeasure Developers
 #
 # Permission is hereby granted, free of charge, to any person obtaining a copy
 # of this software and associated documentation files (the "Software"), to deal
@@ -22,21 +22,12 @@
 # THE SOFTWARE.
 #
 
+from enum import StrEnum
+
 from pymeasure.instruments import Channel, Instrument
 from pymeasure.instruments.validators import strict_discrete_set
 
 from .mksinst import MKSInstrument, RelayChannel
-
-
-try:
-    from enum import StrEnum
-except ImportError:
-    from enum import Enum
-
-    class StrEnum(str, Enum):
-        """Until StrEnum is broadly available from the standard library"""
-        # Python>3.10 remove it
-
 
 _ion_gauge_status = {"Wait": "W",
                      "Off": "O",
@@ -73,6 +64,7 @@ class Relay(RelayChannel):
                 True: "ENABLE",
                 "SET": "SET",
                 },
+        cast=str,
         check_set_errors=True,
     )
 
@@ -89,6 +81,7 @@ class PressureChannel(Channel):
         validator=strict_discrete_set,
         map_values=True,
         values={True: "ON", False: "OFF"},
+        cast=str,
         check_set_errors=True,
     )
 
@@ -100,6 +93,7 @@ class IonGaugeAndPressureChannel(PressureChannel):
         """Get ion gauge status of the channel.""",
         map_values=True,
         values=_ion_gauge_status,
+        cast=str,
     )
 
 
@@ -191,6 +185,7 @@ class MKS937B(MKSInstrument):
         Allowed units are Unit.Torr, Unit.mbar, Unit.Pa, Unit.uHg.""",
         validator=strict_discrete_set,
         map_values=True,
-        values={u: u.value for u in Unit},
+        values={u: u.value for u in Unit},  # type: ignore
+        cast=str,
         check_set_errors=True,
     )

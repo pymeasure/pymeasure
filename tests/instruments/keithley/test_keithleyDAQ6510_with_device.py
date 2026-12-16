@@ -1,7 +1,7 @@
 #
 # This file is part of the PyMeasure package.
 #
-# Copyright (c) 2013-2025 PyMeasure Developers
+# Copyright (c) 2013-2026 PyMeasure Developers
 #
 # Permission is hereby granted, free of charge, to any person obtaining a copy
 # of this software and associated documentation files (the "Software"), to deal
@@ -22,8 +22,10 @@
 # THE SOFTWARE.
 #
 
-import pytest
 import logging
+
+import pytest
+
 from pymeasure.instruments.keithley import KeithleyDAQ6510
 
 log = logging.getLogger(__name__)
@@ -33,7 +35,7 @@ log.addHandler(logging.NullHandler())
 @pytest.fixture(scope="module")
 def daq6510(connected_device_address):
     instr = KeithleyDAQ6510(connected_device_address)
-    instr.adapter.connection.timeout = 10000
+    instr.adapter.timeout = 10000
     return instr
 
 

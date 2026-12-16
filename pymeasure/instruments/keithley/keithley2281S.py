@@ -1,7 +1,7 @@
 #
 # This file is part of the PyMeasure package.
 #
-# Copyright (c) 2013-2025 PyMeasure Developers
+# Copyright (c) 2013-2026 PyMeasure Developers
 #
 # Permission is hereby granted, free of charge, to any person obtaining a copy
 # of this software and associated documentation files (the "Software"), to deal
@@ -330,6 +330,7 @@ class BatterySimulationChannel(Channel):
         validator=strict_discrete_set,
         values={True: "DYN", False: "STAT"},
         map_values=True,
+        cast=str,
     )
 
     capacity_limit = Instrument.control(
@@ -431,7 +432,7 @@ class BatterySimulationChannel(Channel):
         )
 
 
-class Keithley2281S(SCPIMixin, Instrument, KeithleyBuffer):
+class Keithley2281S(SCPIMixin, KeithleyBuffer, Instrument):
     """
     Represents the Keithley 2281S-20-6 power supply and battery simulator / characterizer.
     Common commands beside `function_mode` and power supply commands should also work for
@@ -452,14 +453,13 @@ class Keithley2281S(SCPIMixin, Instrument, KeithleyBuffer):
     @property
     def buffer_data(self):
         """Get a pandas dataframe of values from the buffer."""
-        # Replace with match case, once Python>=3.10 is required
-        function_mode = self.function_mode
-        if function_mode == "POWER":
-            return self.ps.buffer_data
-        if function_mode == "TEST":
-            return self.bt.buffer_data
-        if function_mode == "SIMULATOR":
-            return self.bs.buffer_data
+        match self.function_mode:
+            case "POWER":
+                return self.ps.buffer_data
+            case "TEST":
+                return self.bt.buffer_data
+            case "SIMULATOR":
+                return self.bs.buffer_data
 
     display_text_data = Instrument.setting(
         ":DISP:USER:TEXT '%s'", """Set control text to be displayed(24 characters)."""
@@ -475,6 +475,7 @@ class Keithley2281S(SCPIMixin, Instrument, KeithleyBuffer):
         """,
         validator=strict_discrete_set,
         values=["POWER", "TEST", "SIMULATOR"],
+        cast=str,
     )
 
     buffer_points = Instrument.control(

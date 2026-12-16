@@ -1,7 +1,7 @@
 #
 # This file is part of the PyMeasure package.
 #
-# Copyright (c) 2013-2025 PyMeasure Developers
+# Copyright (c) 2013-2026 PyMeasure Developers
 #
 # Permission is hereby granted, free of charge, to any person obtaining a copy
 # of this software and associated documentation files (the "Software"), to deal
@@ -29,7 +29,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from pymeasure import instruments
-from pymeasure.instruments import Instrument, Channel, generic_types
+from pymeasure.instruments import Channel, Instrument, generic_types
 
 
 # Collect all instruments
@@ -101,6 +101,8 @@ need_init_communication = [
     "SwissArmyFake",
     "FakeInstrument",
     "ThorlabsPM100USB",
+    "ThorlabsPro8000",
+    "Keithley2400",
     "Keithley2700",
     "TC038",
     "Agilent34450A",
@@ -111,74 +113,33 @@ need_init_communication = [
     "IBeamSmart",
     "ANC300Controller",
     "Keithley2281S",
+    "SpellmanXRV",
+    "YAR",
 ]
 # Instruments whose property docstrings are not YET in accordance with the style (Get, Set, Control)
 grandfathered_docstring_instruments = [
-    "AWG401x_AFG",
-    "AWG401x_AWG",
-    "AdvantestR624X",
-    "SMUChannel",  # AdvantestR624X
-    "AdvantestR6245",
-    "AdvantestR6246",
-    "Agilent33220A",
-    "Agilent33500Channel",
     "Agilent33521A",
-    "Agilent34450A",
     "Agilent8257D",
     "Agilent8722ES",
-    "AgilentB1500",
-    "AgilentE4408B",
     "AgilentE4980",
-    "Ametek7270",
-    "DPSeriesMotorController",
     "AnritsuMS2090A",
-    "SM7045D",
+    "DPSeriesMotorController",
     "HP3437A",
     "HP34401A",
     "HP3478A",
     "HP6632A",
     "HP6633A",
     "HP6634A",
-    "Keithley2000",
-    "Keithley2306",
-    "Keithley2306Channel",
-    "BatteryChannel",  # Keithley2306
-    "Step",  # Keithley2306
-    "Relay",  # Keithley2306
-    "Keithley2400",
-    "Keithley2450",
-    "Keithley2600",
-    "Keithley2700",
-    "Keithley2750",
-    "Keithley6221",
-    "Keithley6517B",
     "KeysightDSOX1102G",
-    "LakeShore421",
-    "LakeShoreTemperatureChannel",
-    "LakeShoreHeaterChannel",
     "IPS120_10",
-    "ITC503",
     "PS120_10",
-    "ParkerGV6",
-    "FSL",
     "SFM",
-    "DSP7265",
     "SG380",
-    "SR510",
+    "SM7045D",
     "SR570",
     "SR830",
     "SR860",
-    "ATS525",
-    "ATS545",
-    "ATSBase",
-    "ECO560",
-    "TexioPSW360L30",
-    "IonGaugeAndPressureChannel",
-    "PressureChannel",
-    "SequenceEntry",
-    "ChannelBase",
-    "ChannelAWG",
-    "ChannelAFG",
+    "SR510",
 ]
 
 
@@ -205,7 +166,7 @@ def test_name_argument(cls):
 
 # This uses a pyvisa-sim default instrument, we could also define our own.
 SIM_RESOURCE = "ASRL2::INSTR"
-is_pyvisa_sim_not_installed = not bool(importlib.util.find_spec("pyvisa_sim"))
+is_pyvisa_sim_not_installed = not bool(importlib.util.find_spec("pyvisa_sim"))  # type: ignore
 
 
 @pytest.mark.skipif(
@@ -227,21 +188,7 @@ def test_kwargs_to_adapter(cls):
 
 @pytest.mark.parametrize("cls", devices)
 @pytest.mark.filterwarnings(
-    "error:It is deprecated to specify `includeSCPI` implicitly:FutureWarning"
-)
-def test_includeSCPI_explicitly_set(cls):
-    if cls.__name__ in (*proper_adapters, *need_init_communication):
-        pytest.skip(f"{cls.__name__} cannot be tested without communication.")
-    elif cls.__name__ == "Instrument":
-        pytest.skip("`Instrument` requires a `name` parameter.")
-
-    cls(adapter=MagicMock())
-    # assert that no error is raised
-
-
-@pytest.mark.parametrize("cls", devices)
-@pytest.mark.filterwarnings(
-    "error:Defining SCPI base functionality with `includeSCPI=True` is deprecated:FutureWarning"
+    "error:Defining SCPI base functionality with `includeSCPI` is deprecated:FutureWarning"
 )
 def test_includeSCPI_not_set_to_True(cls):
     if cls.__name__ in (*proper_adapters, *need_init_communication):
@@ -255,7 +202,7 @@ def test_includeSCPI_not_set_to_True(cls):
 
 def property_name_to_id(value):
     """Create a test id from `value`."""
-    device, property_name, prop = value
+    device, property_name, _prop = value
     return f"{device.__name__}.{property_name}"
 
 

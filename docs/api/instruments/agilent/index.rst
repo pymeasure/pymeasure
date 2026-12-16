@@ -6,7 +6,7 @@ Agilent
 
 This section contains specific documentation on the Agilent instruments that are implemented. If you are interested in an instrument not included, please consider :doc:`adding the instrument </dev/adding_instruments/index>`.
 
-If the instrument you are looking for is not here, also check :doc:`HP<../hp/index>` for older instruments or :doc:`Keysight<../keysight/index>` for newer ones. 
+If the instrument you are looking for is not here, also check :doc:`HP<../hp/index>` for older instruments or :doc:`Keysight<../keysight/index>` for newer ones.
 
 .. toctree::
    :maxdepth: 2
@@ -26,3 +26,6 @@ If the instrument you are looking for is not here, also check :doc:`HP<../hp/ind
    agilent33521A
    agilentB1500
    agilent4284A
+   agilentB298x
+   agilentE5270B
+   agilentN8975A

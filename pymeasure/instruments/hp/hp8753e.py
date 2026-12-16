@@ -1,7 +1,7 @@
 #
 # This file is part of the PyMeasure package.
 #
-# Copyright (c) 2013-2025 PyMeasure Developers
+# Copyright (c) 2013-2026 PyMeasure Developers
 #
 # Permission is hereby granted, free of charge, to any person obtaining a copy
 # of this software and associated documentation files (the "Software"), to deal
@@ -29,14 +29,16 @@ from time import time as now
 import numpy as np
 from pyvisa import VisaIOError
 
-from pymeasure.instruments import Instrument
+from pymeasure.adapters.visa import visa_resource
+from pymeasure.instruments import AdapterType, Instrument
+from pymeasure.instruments.generic_types import SCPIMixin
 from pymeasure.instruments.validators import strict_discrete_set, strict_range
 
 log = logging.getLogger(__name__)
 log.addHandler(logging.NullHandler())
 
 
-class HP8753E(Instrument):
+class HP8753E(SCPIMixin, Instrument):
     """Represents the HP8753E Vector Network Analyzer
     and provides a high-level interface for taking sweeps of the
     scattering or measurement parameters.
@@ -58,15 +60,15 @@ class HP8753E(Instrument):
 
     def __init__(
         self,
-        adapter=None,
-        name=None,
-        min_frequency=30.0e3,
-        max_frequency=6.0e9,
-        min_power=-70,
-        max_power=10,
+        adapter: AdapterType,
+        name: str | None = None,
+        min_frequency: float = 30.0e3,
+        max_frequency: float = 6.0e9,
+        min_power: float = -70,
+        max_power: float = 10,
         **kwargs,
     ):
-        super().__init__(adapter=adapter, name=name, includeSCPI=False, **kwargs)
+        super().__init__(adapter=adapter, name=name, **kwargs)
 
         self._manu = ""
         self._model = ""
@@ -190,11 +192,11 @@ class HP8753E(Instrument):
         values={True: 1, False: 0, "ON": 1, "OFF": 0},
     )
 
-    def averaging_restart(self):
+    def averaging_restart(self) -> None:
         """Restart sweep averaging."""
         self.write("AVERREST")
 
-    def emit_beep(self):
+    def emit_beep(self) -> None:
         """Make the VNA emit a beep"""
         self.write("EMIB")
 
@@ -307,9 +309,9 @@ class HP8753E(Instrument):
         (str from ['S11', 'S21', 'S12', 'S22', 'A', 'B', 'R'])"""
         if value in self.MEASURING_PARAMETERS:
             if value in self.MEASURING_PARAMETER_MAP:
-                self.write("%s" % self.MEASURING_PARAMETER_MAP[value])
+                self.write(f"{self.MEASURING_PARAMETER_MAP[value]}")
             else:
-                self.write("%s" % value)
+                self.write(f"{value}")
         else:
             raise ValueError(
                 f"Invalid value '{value}' scattering parameter requested for \
@@ -326,12 +328,12 @@ class HP8753E(Instrument):
         values=ALLOWED_BANDWIDTH,
     )
 
-    def reset(self):
+    def reset(self) -> None:
         """Reset the instrument. May cause RF Output power to be enabled!"""
         self.write("*RST")
         sleep(0.25)
 
-    def scan(self, timeout=10):
+    def scan(self, timeout: float = 10) -> None:
         """Initiates a scan with the number of averages specified and
         blocks until the operation is complete.
 
@@ -370,11 +372,11 @@ class HP8753E(Instrument):
                 )
 
         sleep(0.5)
-        while self.adapter.connection.bytes_in_buffer > 0:
+        while visa_resource(self.adapter).bytes_in_buffer > 0:
             _ = self.read()
             sleep(0.25)
 
-    def scan_single(self):
+    def scan_single(self) -> None:
         """Initiates a single scan or N scans averaged based on averaging
         This function is not blocking.
         """
@@ -394,7 +396,7 @@ class HP8753E(Instrument):
         return np.linspace(self.start_frequency, self.stop_frequency, num=self.scan_points)
 
     @property
-    def data_complex(self, timeout=10):
+    def data_complex(self):
         """
         Get the complex s-parameter measurements from the last scan.
         This function is blocking until it is completed.
@@ -404,6 +406,7 @@ class HP8753E(Instrument):
         :return: An array of s-parameters for the measurement_parameter.
         :rtype: numpy.ndarray
         """
+        timeout = 10
 
         points = 0
         counter = 0
@@ -416,7 +419,6 @@ class HP8753E(Instrument):
             except VisaIOError:
                 sleep(0.1)
                 counter += 1
-                pass
 
             if now() > start + timeout:
                 raise TimeoutError(
@@ -441,7 +443,7 @@ class HP8753E(Instrument):
 
         while len(temp_data) < (points):
             try:
-                if self.adapter.connection.bytes_in_buffer >= 50:
+                if visa_resource(self.adapter).bytes_in_buffer >= 50:
                     temp_data.append(self.read_bytes(50).decode("utf-8").strip("\n").split(","))
                 else:
                     sleep(0.001)
@@ -461,6 +463,7 @@ class HP8753E(Instrument):
 
         return data
 
-    def shutdown(self):
+    def shutdown(self) -> None:
         """Shutdown - Disables RF Output."""
         self.output_enabled = False
+        super().shutdown()

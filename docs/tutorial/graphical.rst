@@ -180,6 +180,13 @@ Here we are free to modify the procedure before putting it on the queue.
 In this context, the :class:`~pymeasure.display.manager.Manager` uses an :class:`~pymeasure.display.manager.Experiment` object to keep track of the :class:`~pymeasure.experiment.procedure.Procedure`, :class:`~pymeasure.experiment.results.Results`, and its associated graphical representations in the browser and live-graph.
 This is then given to the :class:`~pymeasure.display.manager.Manager` to queue the experiment.
 
+The browser's **Delete Data File** action removes an experiment from the display and
+deletes only its first data file (``Results.data_filename``).
+If you save the same results to several files by passing a list of filenames to
+:class:`~pymeasure.experiment.results.Results`, the additional files are kept.
+Selecting several experiments deletes the first file of each selected experiment,
+after confirmation.
+
 .. image:: pymeasure-managedwindow-queued.png
     :alt: ManagedWindow Queue Example
 
@@ -378,8 +385,47 @@ In order to get familiar with the mechanism, users can check the following widge
 - :class:`~pymeasure.display.widgets.log_widget.LogWidget`
 - :class:`~pymeasure.display.widgets.plot_widget.PlotWidget`
 - :class:`~pymeasure.display.widgets.image_widget.ImageWidget`
-- :class:`~pymeasure.display.widgets.image_widget.DockWidget`
+- :class:`~pymeasure.display.widgets.dock_widget.DockWidget`
 - :class:`~pymeasure.display.widgets.table_widget.TableWidget`
+- :class:`~pymeasure.display.widgets.console_widget.ConsoleWidget`
+
+Using the interactive Python console
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Sometimes it is useful to interact with the application live while it is running, to query the state of the instrument or control the instrument. PyMeasure provides a :class:`~pymeasure.display.widgets.console_widget.ConsoleWidget` which can be embedded directly into the :class:`~pymeasure.display.windows.managed_window.ManagedWindow`.
+
+You can expose variables, instruments, and modules to this console by passing a ``namespace`` dictionary during initialization. Because :class:`~pymeasure.display.windows.managed_window.ManagedWindow` places its default widgets (like the plot and log) at the end of the ``widget_list`` parameter, it is common to manually append the :class:`~pymeasure.display.widgets.console_widget.ConsoleWidget` after ``super().__init__()`` if you want it to appear as the right-most tab.
+
+.. code-block:: python
+   :emphasize-lines: 1,15,16,17,18,19,20,22,23
+
+    from pymeasure.display.widgets.console_widget import ConsoleWidget
+
+    class MainWindow(ManagedWindow):
+
+        def __init__(self):
+            super().__init__(
+                procedure_class=RandomProcedure,
+                inputs=['iterations', 'delay', 'seed'],
+                displays=['iterations', 'delay', 'seed'],
+                x_axis='Iteration',
+                y_axis='Random Number',
+            )
+            self.setWindowTitle('GUI Example')
+
+            # 1. Create the console widget and expose variables to it
+            self.console_widget = ConsoleWidget(
+                "Script Console",
+                namespace={
+                    'window': self,
+                    'device': '<your_instrument>', # replace with your instrument instance
+                    'np': '<numpy_module>' # replace with numpy if imported
+                }
+            )
+
+            # 2. Append it manually so it appears as the last tab
+            self.widget_list += (self.console_widget,)
+            self.tabs.addTab(self.console_widget, self.console_widget.name)
 
 Using the sequencer
 ~~~~~~~~~~~~~~~~~~~
@@ -648,7 +694,7 @@ The list of strings for :code:`x_axis` and :code:`y_axis` set the default labels
    x_axis=['Iteration', 'Random Number 1'],
    y_axis=['Random Number 1','Random Number 2', 'Random Number 3']
 
-If one list is longer than the last element if the other list is used as the default label for the rest of the dockable plots.
+If one list is longer, the last element of the other list is used as the default label for the rest of the dockable plots.
 In our example that is why we have two **X Axis** labels with "Random Number 1".
 The longest list between :code:`x_axis` and :code:`y_axis` determines the number of plots.
 In our example :code:`y_axis` has the longest list with a length of three so three plots are created.
@@ -712,29 +758,29 @@ The following example is a variant of the code example from `Using the ManagedWi
    import random
    import tempfile
    from time import sleep
-   
+
    from pymeasure.experiment import Procedure, IntegerParameter, Parameter, FloatParameter
    from pymeasure.experiment import Results
    from pymeasure.display.console import ManagedConsole
    from pymeasure.display.Qt import QtWidgets
    from pymeasure.display.windows import ManagedWindow
    import logging
-   
+
    log = logging.getLogger('')
    log.addHandler(logging.NullHandler())
-   
-   
+
+
    class TestProcedure(Procedure):
        iterations = IntegerParameter('Loop Iterations', default=100)
        delay = FloatParameter('Delay Time', units='s', default=0.2)
        seed = Parameter('Random Seed', default='12345')
-   
+
        DATA_COLUMNS = ['Iteration', 'Random Number']
-   
+
        def startup(self):
            log.info("Setting up random number generator")
            random.seed(self.seed)
-   
+
        def execute(self):
            log.info("Starting to generate numbers")
            for i in range(self.iterations):
@@ -749,13 +795,13 @@ The following example is a variant of the code example from `Using the ManagedWi
                if self.should_stop():
                    log.warning("Catch stop command in procedure")
                    break
-   
+
        def shutdown(self):
            log.info("Finished")
-   
-   
+
+
    class MainWindow(ManagedWindow):
-   
+
        def __init__(self):
            super(MainWindow, self).__init__(
                procedure_class=TestProcedure,
@@ -765,8 +811,8 @@ The following example is a variant of the code example from `Using the ManagedWi
                y_axis='Random Number'
            )
            self.setWindowTitle('GUI Example')
-   
-   
+
+
    if __name__ == "__main__":
        if len(sys.argv) > 1:
            # If any parameter is passed, the console mode is run
@@ -776,7 +822,7 @@ The following example is a variant of the code example from `Using the ManagedWi
            app = QtWidgets.QApplication(sys.argv)
            window = MainWindow()
            window.show()
-   
+
        sys.exit(app.exec())
 
 If we run the script above without any parameter, you will have the graphical user interface example.

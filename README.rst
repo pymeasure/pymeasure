@@ -12,26 +12,50 @@ PyMeasure is currently under active development, so please report any issues you
 
 .. _Issues page: https://github.com/pymeasure/pymeasure/issues
 
-PyMeasure runs on Python 3.8-3.12, and is tested with continuous-integration on Linux, macOS, and Windows.
+Project Information
+-------------------
 
-.. image:: https://github.com/pymeasure/pymeasure/actions/workflows/pymeasure_CI.yml/badge.svg
-    :target: https://github.com/pymeasure/pymeasure/actions/workflows/pymeasure_CI.yml
+PyMeasure is tested with continuous-integration on Linux, macOS, and Windows for all supported Python versions.
 
-.. image:: http://readthedocs.org/projects/pymeasure/badge/?version=latest
-    :target: http://pymeasure.readthedocs.io/en/latest/?badge=latest
-    :alt: Documentation Status
+.. |pypi_version| image:: https://img.shields.io/pypi/v/pymeasure
+   :target: https://pypi.org/project/pymeasure/
+   :alt: PyPI version
 
-.. image:: https://zenodo.org/badge/DOI/10.5281/zenodo.595633.svg
-   :target: https://doi.org/10.5281/zenodo.595633
+.. |python_versions| image:: https://img.shields.io/pypi/pyversions/pymeasure
+   :alt: Supported Python versions
 
-.. image:: https://anaconda.org/conda-forge/pymeasure/badges/version.svg
-   :target: https://anaconda.org/conda-forge/pymeasure
+.. |ci| image:: https://github.com/pymeasure/pymeasure/actions/workflows/pymeasure_CI.yml/badge.svg
+   :target: https://github.com/pymeasure/pymeasure/actions/workflows/pymeasure_CI.yml
+   :alt: Continuous integration status
 
-.. image:: https://anaconda.org/conda-forge/pymeasure/badges/downloads.svg
-   :target: https://anaconda.org/conda-forge/pymeasure
+.. |docs| image:: https://img.shields.io/readthedocs/pymeasure
+   :target: https://pymeasure.readthedocs.io/en/latest/
+   :alt: Documentation status
 
-.. image:: https://codecov.io/gh/pymeasure/pymeasure/graph/badge.svg
+.. |coverage| image:: https://codecov.io/gh/pymeasure/pymeasure/graph/badge.svg
    :target: https://codecov.io/gh/pymeasure/pymeasure
+   :alt: Code coverage
+
+.. |conda_version| image:: https://anaconda.org/conda-forge/pymeasure/badges/version.svg
+   :target: https://anaconda.org/conda-forge/pymeasure
+   :alt: conda-forge version
+
+.. |conda_downloads| image:: https://anaconda.org/conda-forge/pymeasure/badges/downloads.svg
+   :target: https://anaconda.org/conda-forge/pymeasure
+   :alt: conda-forge downloads
+
+.. |doi| image:: https://zenodo.org/badge/DOI/10.5281/zenodo.595633.svg
+   :target: https://doi.org/10.5281/zenodo.595633
+   :alt: Zenodo DOI
+
+|pypi_version| |python_versions| |ci| |docs| |coverage| |conda_version| |conda_downloads| |doi|
+
+Related Projects
+----------------
+
+- `LECO Protocol <https://github.com/pymeasure/leco-protocol>`_: Open standard for laboratory equipment communication using modern protocols
+- `pyleco <https://github.com/pymeasure/pyleco>`_: Python library implementing LECO for distributed instrument control systems
+- `Python Lab Automation Landscape <https://github.com/pymeasure/python-lab-automation-landscape>`_: Curated collection of Python tools for laboratory automation and instrumentation
 
 
 Quick start
@@ -41,6 +65,6 @@ Check out `the documentation`_ for the `quick start guide`_, that covers the ins
 
 There are a number of examples in the `examples`_ directory that can help you get up and running.
 
-.. _the documentation: http://pymeasure.readthedocs.org/en/latest/
-.. _quick start guide: http://pymeasure.readthedocs.io/en/latest/quick_start.html
+.. _the documentation: https://pymeasure.readthedocs.io/en/latest/
+.. _quick start guide: https://pymeasure.readthedocs.io/en/latest/quick_start.html
 .. _examples: https://github.com/pymeasure/pymeasure/tree/master/examples

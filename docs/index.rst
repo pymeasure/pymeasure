@@ -16,21 +16,38 @@ Installing Python and PyMeasure are demonstrated in the :doc:`Quick Start guide 
 
 PyMeasure is currently under active development, so please report any issues you experience on our `Issues page`_.
 
-.. image:: https://github.com/pymeasure/pymeasure/actions/workflows/pymeasure_CI.yml/badge.svg
-    :target: https://github.com/pymeasure/pymeasure/actions/workflows/pymeasure_CI.yml
+.. |pypi_version| image:: https://img.shields.io/pypi/v/pymeasure
+   :target: https://pypi.org/project/pymeasure/
+   :alt: PyPI version
 
-.. image:: http://readthedocs.org/projects/pymeasure/badge/?version=latest
-    :target: http://pymeasure.readthedocs.io/en/latest/?badge=latest
-    :alt: Documentation Status
+.. |python_versions| image:: https://img.shields.io/pypi/pyversions/pymeasure
+   :alt: Supported Python versions
 
-.. image:: https://zenodo.org/badge/DOI/10.5281/zenodo.3732545.svg
-   :target: https://doi.org/10.5281/zenodo.3732545
+.. |ci| image:: https://github.com/pymeasure/pymeasure/actions/workflows/pymeasure_CI.yml/badge.svg
+   :target: https://github.com/pymeasure/pymeasure/actions/workflows/pymeasure_CI.yml
+   :alt: Continuous integration status
 
-.. image:: https://anaconda.org/conda-forge/pymeasure/badges/version.svg
+.. |docs| image:: https://img.shields.io/readthedocs/pymeasure
+   :target: https://pymeasure.readthedocs.io/en/latest/
+   :alt: Documentation status
+
+.. |coverage| image:: https://codecov.io/gh/pymeasure/pymeasure/graph/badge.svg
+   :target: https://codecov.io/gh/pymeasure/pymeasure
+   :alt: Code coverage
+
+.. |conda_version| image:: https://anaconda.org/conda-forge/pymeasure/badges/version.svg
    :target: https://anaconda.org/conda-forge/pymeasure
+   :alt: conda-forge version
 
-.. image:: https://anaconda.org/conda-forge/pymeasure/badges/downloads.svg
+.. |conda_downloads| image:: https://anaconda.org/conda-forge/pymeasure/badges/downloads.svg
    :target: https://anaconda.org/conda-forge/pymeasure
+   :alt: conda-forge downloads
+
+.. |doi| image:: https://zenodo.org/badge/DOI/10.5281/zenodo.595633.svg
+   :target: https://doi.org/10.5281/zenodo.595633
+   :alt: Zenodo DOI
+
+|pypi_version| |python_versions| |ci| |docs| |coverage| |conda_version| |conda_downloads| |doi|
 
 .. _Issues page: https://github.com/pymeasure/pymeasure/issues
 
@@ -88,3 +105,4 @@ Information about development is also available:
    about/authors
    about/license
    about/changes
+   about/related_projects
