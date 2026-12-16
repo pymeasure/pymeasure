@@ -4,7 +4,7 @@ This file provides guidance to agents when working with code in this repository.
 
 ## Project Stack
 
-- Language: Python 3.9+
+- Language: Python 3 (current versions)
 - Build system: setuptools with setuptools_scm
 - Package manager: pip
 - Dependencies: numpy, pandas, pint, pyvisa, pyserial, pyqtgraph, qtpy
