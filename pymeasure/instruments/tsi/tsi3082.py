@@ -116,7 +116,7 @@ class TSI3082(Instrument):
 
         dma = TSI3082("TCPIP::169.254.238.237::3602::SOCKET", visa_library="@py")
         print(dma.id)
-        dma.control = "OPEN"          # take remote control
+        dma.control_mode = "OPEN"     # take remote control
         dma.sheath_flow_setpoint = 3.0
         dma.particle_diameter = 100   # nm
         print(dma.voltage, dma.sheath_flow, dma.error_messages)
@@ -134,7 +134,7 @@ class TSI3082(Instrument):
         kwargs.setdefault("write_termination", "\r")
         kwargs.setdefault("read_termination", "\n")
         kwargs.setdefault("timeout", 3000)
-        super().__init__(adapter, name, includeSCPI=False, **kwargs)
+        super().__init__(adapter, name, **kwargs)
 
     # ------------------------------------------------------------------
     # Communication helpers
@@ -181,7 +181,7 @@ class TSI3082(Instrument):
     # ------------------------------------------------------------------
     # Settings
     # ------------------------------------------------------------------
-    control = Instrument.control(
+    control_mode = Instrument.control(
         "RSCONTROL", "WSCONTROL %s",
         """Control who controls the classifier (str strictly in ``OPEN``, ``AIM``, ``GUI``).
 
@@ -271,7 +271,10 @@ class TSI3082(Instrument):
     def scan_parameters(self):
         """Control the SMPS scan parameters (:class:`ScanParameters`)."""
         v = self.values("RSSCANPARAM")
-        return ScanParameters(*(int(x) for x in v[:5]), float(v[5]), float(v[6]), int(v[7]))
+        return ScanParameters(
+            int(v[0]), int(v[1]), int(v[2]), int(v[3]), int(v[4]),
+            float(v[5]), float(v[6]), int(v[7]),
+        )
 
     @scan_parameters.setter
     def scan_parameters(self, p):
