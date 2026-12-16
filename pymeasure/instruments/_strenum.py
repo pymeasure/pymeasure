@@ -25,9 +25,9 @@
 """Internal helper providing :class:`StrEnum` on all supported Python versions.
 
 The standard library only ships :class:`enum.StrEnum` from Python 3.11 on.
-pymeasure supports Python 3.10+, so this module re-exports the native class on
-3.11+ and supplies a compatible fallback (``str`` + ``Enum`` with
-``__str__`` returning the value) on 3.10.
+pymeasure supports Python 3.11+, so this module re-exports the native class on
+every supported version and keeps a compatible fallback (``str`` + ``Enum``
+with ``__str__`` returning the value) for older interpreters.
 
 Using ``sys.version_info`` instead of ``try: ... except ImportError`` keeps
 static type checkers (pyright) happy across target versions: they pick the
