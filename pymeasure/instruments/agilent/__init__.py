@@ -34,7 +34,6 @@ from .agilent34410A import Agilent34410A
 from .agilent34450A import Agilent34450A
 from .agilentB298x import AgilentB2981, AgilentB2983, AgilentB2985, AgilentB2987
 from .agilentB1500 import AgilentB1500
-from .agilent4284A import Agilent4284A
 from .agilent8648 import Agilent8648A, Agilent8648B, Agilent8648C, Agilent8648D
 from .agilentE4408B import AgilentE4408B
 from .agilentE4980 import AgilentE4980
