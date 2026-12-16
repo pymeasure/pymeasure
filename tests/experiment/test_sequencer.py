@@ -125,3 +125,70 @@ def test_sequencer_errors(seq_file_text_err):
     with pytest.raises(exception, match=exc_text):
         seq = SequenceHandler(file_obj=fd)
         seq.parameters_sequence()
+
+
+@pytest.mark.parametrize(
+    "expression",
+    [
+        "sorted.__self__.__import__('builtins').abs(-42)",
+        "().__class__.__base__.__subclasses__()",
+        "__import__('os').listdir('.')",
+        "[x for x in range(3)]",
+        "(lambda: [1, 2])()",
+        "[1, 2][0]",
+        "sorted",
+        "1 | 2",
+        "pi()",
+        "arange(*[1, 3])",
+        "linspace(**{'start': 0, 'stop': 1})",
+        "sorted([3, 1, 2], reverse=False, reverse=True)",
+        "b'abc'",
+        "~1",
+        "unknown_var",
+        "unknown_fn()",
+    ],
+)
+def test_eval_string_rejects_unsafe_expressions(expression):
+    with pytest.raises(SequenceEvaluationError):
+        SequenceHandler.eval_string(expression, log_enabled=False)
+
+
+def test_eval_string_rejects_duplicate_keyword_arguments():
+    with pytest.raises(SequenceEvaluationError, match="SyntaxError"):
+        SequenceHandler.eval_string(
+            "sorted([3, 1, 2], reverse=False, reverse=True)",
+            log_enabled=False,
+        )
+
+
+def test_load_and_parameters_sequence_rejects_attribute_escape():
+    fd = StringIO('- "P1", "sorted.__self__.__import__(\'builtins\').abs(-1)"\n')
+    seq = SequenceHandler(file_obj=fd)
+    with pytest.raises(SequenceEvaluationError):
+        seq.parameters_sequence()
+
+
+def test_eval_string_allows_safe_math_and_sequence_expressions():
+    import numpy as np
+
+    assert np.array_equal(SequenceHandler.eval_string("  [1, 2, 3]  "), np.array([1, 2, 3]))
+    assert np.array_equal(SequenceHandler.eval_string("1, 2, 3"), np.array((1, 2, 3)))
+    assert np.array_equal(SequenceHandler.eval_string("(1, 2, 3)"), np.array((1, 2, 3)))
+    assert np.array_equal(SequenceHandler.eval_string("['a', 'b']"), np.array(["a", "b"]))
+    assert np.array_equal(SequenceHandler.eval_string("range(-2, 3, 2)"), np.array([-2, 0, 2]))
+    assert np.array_equal(
+        SequenceHandler.eval_string("sorted([3, 1, 2], reverse=True)"),
+        np.array([3, 2, 1]),
+    )
+    assert np.array_equal(
+        SequenceHandler.eval_string("list(range(3))"),
+        np.array([0, 1, 2]),
+    )
+    assert np.allclose(
+        SequenceHandler.eval_string("exp(linspace(0, 1, 3))"),
+        np.exp(np.linspace(0, 1, 3)),
+    )
+    assert np.allclose(
+        SequenceHandler.eval_string("-pi + 2 * sin(pi / 2) + e**2 - (5 // 2) + (7 % 3)"),
+        np.array(-np.pi + 2 * np.sin(np.pi / 2) + np.e**2 - (5 // 2) + (7 % 3)),
+    )

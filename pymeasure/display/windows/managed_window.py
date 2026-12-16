@@ -386,7 +386,9 @@ class ManagedWindowBase(QtWidgets.QMainWindow):
                 action_use.triggered.connect(
                     lambda: self.set_parameters(experiment.procedure.parameter_objects()))
             menu.addAction(action_use)
-            menu.exec(self.browser.viewport().mapToGlobal(position))
+            viewport = self.browser.viewport()
+            if viewport is not None:
+                menu.exec(viewport.mapToGlobal(position))
 
     def remove_experiment(self, experiment: list[Experiment] | Experiment) -> None:
         experiments = experiment if isinstance(experiment, list) else [experiment]
@@ -405,11 +407,22 @@ class ManagedWindowBase(QtWidgets.QMainWindow):
                 self.manager.remove(exp)
 
     def delete_experiment_data(self, experiment: list[Experiment] | Experiment) -> None:
+        """Confirm deletion of the first data file for each selected experiment.
+
+        Additional data files associated with the results are kept.
+
+        :param experiment: Experiment or list of experiments to remove.
+        """
         experiments = experiment if isinstance(experiment, list) else [experiment]
         if len(experiments) > 1:
             message = f"Are you sure you want to delete these {len(experiments)} data files?"
         else:
             message = "Are you sure you want to delete this data file?"
+
+        message += (
+            "\n\nOnly the first data file for each experiment is deleted. "
+            "Any additional data files are kept."
+        )
 
         reply = QtWidgets.QMessageBox.question(self, 'Delete Data',
                                                message,
@@ -426,12 +439,16 @@ class ManagedWindowBase(QtWidgets.QMainWindow):
 
     def show_experiments(self) -> None:
         root = self.browser.invisibleRootItem()
+        if root is None:
+            return
         for i in range(root.childCount()):
             item = root.child(i)
             item.setCheckState(0, QtCore.Qt.CheckState.Checked)
 
     def hide_experiments(self) -> None:
         root = self.browser.invisibleRootItem()
+        if root is None:
+            return
         for i in range(root.childCount()):
             item = root.child(i)
             item.setCheckState(0, QtCore.Qt.CheckState.Unchecked)
@@ -620,6 +637,9 @@ class ManagedWindowBase(QtWidgets.QMainWindow):
         if procedure is None:
             procedure = self.make_procedure()
 
+        # fd is only reserved in the temp-file branch below; Results expects
+        # None when the file is not pre-created via a descriptor.
+        fd = None
         if self.store_measurement:
             try:
                 filename = unique_filename(
@@ -635,9 +655,9 @@ class ManagedWindowBase(QtWidgets.QMainWindow):
                 log.error(f"Invalid filename provided: {E.args[0]}")
                 return
         else:
-            filename = tempfile.mktemp(prefix='TempFile_', suffix='.csv')
+            fd, filename = tempfile.mkstemp(prefix='TempFile_', suffix='.csv')
 
-        results = Results(procedure, filename)
+        results = Results(procedure, filename, file_descriptor=fd)
 
         experiment = self.new_experiment(results)
         self.manager.queue(experiment)

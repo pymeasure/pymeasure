@@ -100,6 +100,10 @@ class DSP7265(DSPBase):
             **kwargs
         )
 
+    def reset(self):
+        """Restore default instrument settings while preserving communications."""
+        self.write("ADF 1")
+
     # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
     # Additional properties
     # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
