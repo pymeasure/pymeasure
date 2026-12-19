@@ -51,6 +51,7 @@ Instruments by manufacturer:
    kepco/index
    keysight/index
    koheron/index
+   korad/index
    kuhneelectronic/index
    lakeshore/index
    lecroy/index
@@ -86,5 +87,6 @@ Instruments by manufacturer:
    thorlabs/index
    thyracont/index
    toptica/index
+   unit/index
    velleman/index
    yokogawa/index

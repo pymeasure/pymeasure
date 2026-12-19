@@ -576,8 +576,8 @@ class RigolDS1000Z(SCPIMixin, Instrument):
     )
 
     trigger_level = Instrument.control(
-        ":TRIG:LEV?",
-        ":TRIG:LEV %f",
+        ":TRIG:EDGE:LEV?",
+        ":TRIG:EDGE:LEV %g",
         "Control the trigger level in volts (float).",
     )
 

@@ -100,6 +100,15 @@ This file provides guidance to agents when working with code in this repository.
 - Docstrings should only contain information relevant for using a property/method, not internal details
 - reStructuredText heading underlines must be exactly as long as the heading text
 
+## Pull request titles
+
+- Pull request titles are release-note-ready human-readable prose, not conventional commits
+- Use a capitalized imperative verb (e.g. Add, Fix, Remove, Deprecate),
+  the affected instrument/subsystem/feature, and the user-facing effect
+- Do not use a conventional-commit prefix, issue number, or trailing period
+- Set or update the PR title when creating or editing a PR;
+  see `docs/dev/contribute.rst` for examples and details
+
 ## Core Architecture Patterns
 
 - Instruments use Adapter pattern for communication abstraction
