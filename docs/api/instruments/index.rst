@@ -89,4 +89,5 @@ Instruments by manufacturer:
    toptica/index
    unit/index
    velleman/index
+   voltcraft/index
    yokogawa/index
