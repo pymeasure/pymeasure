@@ -66,10 +66,10 @@ def test_init(cls):
 @pytest.mark.parametrize(
     "kwargs, write_termination, read_termination",
     (
-        ({}, "\r", ">"),
-        ({"asrl": {"write_termination": "a", "read_termination": "b"}}, "a", "b"),
-        ({"write_termination": "c", "read_termination": "d"}, "c", "d"),
-        ({"write_termination": "c", "asrl": {"write_termination": "a"}}, "c", ">"),
+        ({"asrl": {"timeout": 100}}, "\r", ">"),
+        ({"asrl": {"timeout": 100, "write_termination": "a", "read_termination": "b"}}, "a", "b"),
+        ({"asrl": {"timeout": 100}, "write_termination": "c", "read_termination": "d"}, "c", "d"),
+        ({"asrl": {"timeout": 100, "write_termination": "a"}, "write_termination": "c"}, "c", ">"),
     ),
 )
 def test_adapter_settings(cls, kwargs, write_termination, read_termination):
@@ -82,6 +82,13 @@ def test_adapter_settings(cls, kwargs, write_termination, read_termination):
     assert settings["write_termination"] == write_termination
     assert settings["read_termination"] == read_termination
     assert settings["asrl"]["baud_rate"] == 115200
+    assert settings["asrl"]["timeout"] == 100
+
+
+def test_shutdown_stops_wheel(cls):
+    with expected_protocol(cls, [*init(cls), put("enable", 0)]) as inst:
+        inst.shutdown()
+        assert inst.isShutdown
 
 
 def test_unknown_blade_raises(cls):

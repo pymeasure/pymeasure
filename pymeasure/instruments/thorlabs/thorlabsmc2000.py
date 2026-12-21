@@ -111,6 +111,11 @@ class ThorlabsMC2000Base(Instrument):
         self.read()
         return []
 
+    def shutdown(self) -> None:
+        """Stop the wheel and shut down the instrument."""
+        self.enabled = False
+        super().shutdown()
+
     id = Instrument.measurement(
         "id?",
         """Get the model and the firmware version (str).""",
