@@ -25,6 +25,7 @@
 from unittest.mock import patch
 
 import pytest
+from pyvisa.constants import InterfaceType
 
 from pymeasure.instruments.thorlabs import ThorlabsMC2000, ThorlabsMC2000B
 from pymeasure.test import expected_protocol
@@ -63,26 +64,43 @@ def test_init(cls):
         pass
 
 
+@pytest.mark.parametrize("interface", ("asrl", "tcpip"))
 @pytest.mark.parametrize(
-    "kwargs, write_termination, read_termination",
+    "kwargs, expected",
     (
-        ({"asrl": {"timeout": 100}}, "\r", ">"),
-        ({"asrl": {"timeout": 100, "write_termination": "a", "read_termination": "b"}}, "a", "b"),
-        ({"asrl": {"timeout": 100}, "write_termination": "c", "read_termination": "d"}, "c", "d"),
-        ({"asrl": {"timeout": 100, "write_termination": "a"}, "write_termination": "c"}, "c", ">"),
+        ({}, {"write_termination": "\r", "read_termination": ">"}),
+        ({"timeout": 100}, {"timeout": 100}),
+        ({"write_termination": "c"}, {"write_termination": "c", "read_termination": ">"}),
     ),
 )
-def test_adapter_settings(cls, kwargs, write_termination, read_termination):
+def test_connection_settings(cls, interface, kwargs, expected):
     replies = [reply for _, reply in init(cls)]
-    with patch("pymeasure.instruments.instrument.VISAAdapter") as adapter:
+    # copy, because the constructor adds its defaults to the dictionaries
+    kwargs = {k: dict(v) if isinstance(v, dict) else v for k, v in kwargs.items()}
+    with patch("pyvisa.ResourceManager") as manager:
+        manager.return_value.resource_info.return_value.interface_type = getattr(
+            InterfaceType, interface
+        )
+        connect = manager.return_value.open_resource
         # the prompt is the read termination, so it is not part of the reply
-        adapter.return_value.read.side_effect = [reply.rstrip(">") for reply in replies]
-        cls("ASRL1::INSTR", **kwargs)
-    settings = adapter.call_args.kwargs
-    assert settings["write_termination"] == write_termination
-    assert settings["read_termination"] == read_termination
-    assert settings["asrl"]["baud_rate"] == 115200
-    assert settings["asrl"]["timeout"] == 100
+        connect.return_value.read.side_effect = [reply.rstrip(">") for reply in replies]
+        cls("resource", **kwargs)
+    settings = connect.call_args.kwargs
+    assert expected.items() <= settings.items()
+    assert settings.get("baud_rate") == (115200 if interface == "asrl" else None)
+
+
+@pytest.mark.parametrize("interface, read_termination", (("asrl", "a"), ("tcpip", "b")))
+def test_termination_per_interface(cls, interface, read_termination):
+    replies = [reply for _, reply in init(cls)]
+    with patch("pyvisa.ResourceManager") as manager:
+        manager.return_value.resource_info.return_value.interface_type = getattr(
+            InterfaceType, interface
+        )
+        connect = manager.return_value.open_resource
+        connect.return_value.read.side_effect = [reply.rstrip(">") for reply in replies]
+        cls("resource", asrl={"read_termination": "a"}, tcpip={"read_termination": "b"})
+    assert connect.call_args.kwargs["read_termination"] == read_termination
 
 
 def test_shutdown_stops_wheel(cls):
