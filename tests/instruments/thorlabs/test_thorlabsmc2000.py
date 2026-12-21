@@ -61,6 +61,13 @@ def test_init(cls):
         pass
 
 
+def test_init_with_adapter_settings(cls):
+    with expected_protocol(
+        cls, init(cls), read_termination=">", write_termination="\r", asrl={"timeout": 100}
+    ):
+        pass
+
+
 @pytest.mark.parametrize(
     "cls, expected", [(ThorlabsMC2000, MC2000_ID), (ThorlabsMC2000B, MC2000B_ID)]
 )
