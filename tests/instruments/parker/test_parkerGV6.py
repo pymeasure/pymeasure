@@ -38,3 +38,22 @@ def test_init():
              (b"V3.0", None),
              ]):
         pass  # Verify the expected communication.
+
+
+def test_reset_reapplies_defaults_before_enabling(monkeypatch):
+    waits = []
+    monkeypatch.setattr("pymeasure.instruments.parker.parkerGV6.sleep", waits.append)
+    defaults = [
+        (b"ECHO0", None),
+        (b"LH0", None),
+        (b"MA1", None),
+        (b"MC0", None),
+        (b"AA1.0", None),
+        (b"A1.0", None),
+        (b"V3.0", None),
+    ]
+    with expected_protocol(
+        ParkerGV6, defaults + [(b"RESET", None)] + defaults + [(b"DRIVE1", None)]
+    ) as instrument:
+        instrument.reset()
+    assert waits == [5]

@@ -111,6 +111,36 @@ In general, review effort scales badly with PR size. Therefore, **smaller PRs ar
 
 If you placed your contribution in a separate branch as suggested above, you can easily use your contribution in the meantime -- just check out your feature branch instead of `master`.
 
+.. _pull-request-titles:
+
+Pull request titles
+===================
+
+Pull request titles are used as the base for the release notes.
+They should be human-readable changelog entries that describe the change for users,
+not branch names or implementation notes.
+
+- Start with a capitalized imperative verb, such as ``Add``, ``Fix``, ``Remove``,
+  ``Deprecate``, ``Update``, ``Replace``, ``Improve``, or ``Document``.
+- Name the affected instrument, subsystem, or user-facing feature/behavior.
+- Describe the user-visible change rather than implementation or review-process details.
+- Do not use conventional-commit prefixes (such as ``fix:`` or ``feat(scope):``),
+  issue numbers, or a trailing period.
+- Update the title if the scope of the pull request changes.
+  Maintainers may retitle a pull request before merging so that it works as a changelog entry.
+
+Good titles:
+
+- ``Add Keysight 34461A instrument driver``
+- ``Fix timeout handling in SerialAdapter``
+- ``Remove deprecated visatype helpers``
+
+Bad titles:
+
+- ``dev/keysight-34461a``
+- ``fix: adapter stuff``
+- ``Update files per review comments``
+
 .. _contribution-standards:
 
 Contribution standards

@@ -88,5 +88,6 @@ Instruments by manufacturer:
    thyracont/index
    toptica/index
    tsi/index
+   unit/index
    velleman/index
    yokogawa/index

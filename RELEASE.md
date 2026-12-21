@@ -8,8 +8,12 @@
     * On the repo page, go to Tags->Releases->Draft a new release
     * Add a dummy tag name and select "create tag on publish" -- we will not execute this, just use it to autogenerate a changelog
     * The button "Generate release notes" will generate Markdown text with all PRs since the last tag -- copy that into CHANGES.rst
-    * Adapt the format and structure to the previous release message:
-    * Divide the entries into categories and try to begin entries with "New", "Add", "Fix" or "Remove" as appropriate. (This could also be automated by the above generator with some labeling effort on our part)
+    * Adapt the format and structure to the previous release message.
+    * PR titles should already be release-note-ready following the
+      [PR title guidelines](docs/dev/contribute.rst#pull-request-titles), so mainly group the entries
+      into categories, adapt them to the ReST format, condense contributor/URL details
+      (see below), and fix only exceptional titles
+      (e.g. to begin with "New", "Add", "Fix" or "Remove" as appropriate).
     * We also remove the PR URLs as they clutter the log and condense the new contributors list.
     * Helpful regex entries:
       * For the PR URLs: `by (@[\w-]+) in https://github.com/pymeasure/pymeasure/pull/(\d+)` to `($1, #$2)`.
