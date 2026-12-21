@@ -411,7 +411,6 @@ def test_digital_reset():
         assert inst.digital_reset() is None
 
 
-
 def test_analog_out_slow_voltage_setter():
     with expected_protocol(
             RedPitayaScpi,
