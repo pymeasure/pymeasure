@@ -197,11 +197,7 @@ class AnalogOutputFastChannel(Channel):
         "SOUR{ch}:VOLT?",
         "SOUR{ch}:VOLT %f",
         """ Control the voltage amplitude of the
-        output waveform in V, from 0 V to 1 V.
-
-        The allowed range can be changed per channel with the dynamic property
-        :attr:`amplitude_values`, for instance for boards with a larger output
-        range (STEMlab 125-14 Pro Gen 2: up to 2 V).""",
+        output waveform in V, from 0 V to 1 V.""",
         validator=strict_range,
         values=AMPLITUDES,
         dynamic=True,
@@ -214,8 +210,6 @@ class AnalogOutputFastChannel(Channel):
         """ Control the voltage offset of the
         output waveform in V, from -1 V to 1 V, depending on the set
         voltage amplitude (maximum offset = (Vmax - amplitude) / 2).
-        The allowed range can be changed per channel with the dynamic property
-        :attr:`offset_values`.
         """,
         validator=strict_range,
         values=OFFSETS,
