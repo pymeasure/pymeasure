@@ -22,6 +22,8 @@
 # THE SOFTWARE.
 #
 
+from unittest.mock import patch
+
 import pytest
 
 from pymeasure.instruments.thorlabs import ThorlabsMC2000, ThorlabsMC2000B
@@ -61,9 +63,31 @@ def test_init(cls):
         pass
 
 
-def test_init_with_adapter_settings(cls):
-    with expected_protocol(
-        cls, init(cls), read_termination=">", write_termination="\r", asrl={"timeout": 100}
+@pytest.mark.parametrize(
+    "kwargs, write_termination, read_termination",
+    (
+        ({}, "\r", ">"),
+        ({"asrl": {"write_termination": "a", "read_termination": "b"}}, "a", "b"),
+        ({"write_termination": "c", "read_termination": "d"}, "c", "d"),
+        ({"write_termination": "c", "asrl": {"write_termination": "a"}}, "c", ">"),
+    ),
+)
+def test_adapter_settings(cls, kwargs, write_termination, read_termination):
+    replies = [reply for _, reply in init(cls)]
+    with patch("pymeasure.instruments.instrument.VISAAdapter") as adapter:
+        # the prompt is the read termination, so it is not part of the reply
+        adapter.return_value.read.side_effect = [reply.rstrip(">") for reply in replies]
+        cls("ASRL1::INSTR", **kwargs)
+    settings = adapter.call_args.kwargs
+    assert settings["write_termination"] == write_termination
+    assert settings["read_termination"] == read_termination
+    assert settings["asrl"]["baud_rate"] == 115200
+
+
+def test_unknown_blade_raises(cls):
+    with (
+        pytest.raises(ValueError, match="Unknown blade index"),
+        expected_protocol(cls, init(cls, 99)),
     ):
         pass
 

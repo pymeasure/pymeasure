@@ -74,9 +74,10 @@ class ThorlabsMC2000Base(Instrument):
     _is_b_model = False
 
     def __init__(self, adapter, name="Thorlabs MC2000 optical chopper", **kwargs):
-        kwargs["asrl"] = {"baud_rate": 115200, **kwargs.get("asrl", {})}
-        kwargs.setdefault("write_termination", "\r")
-        kwargs.setdefault("read_termination", ">")
+        asrl = kwargs["asrl"] = {"baud_rate": 115200, **kwargs.get("asrl", {})}
+        # VISAAdapter prefers these over the entries in asrl, so take the latter into account
+        kwargs.setdefault("write_termination", asrl.get("write_termination", "\r"))
+        kwargs.setdefault("read_termination", asrl.get("read_termination", ">"))
         super().__init__(adapter, name, **kwargs)
         self.adapter.flush_read_buffer()
         identification = self.id
