@@ -101,9 +101,10 @@ class AnalogInputSlowChannel(Channel):
 class AnalogOutputSlowChannel(Channel):
     """ A slow analog output channel"""
 
-    voltage = Channel.setting(
-        "ANALOG:PIN AOUT{ch}, %f",
-        """ Set the voltage on the corresponding analog input channel, range is [0, 1.8]V""",
+    voltage = Channel.control(
+        "ANALOG:PIN? AOUT{ch}", "ANALOG:PIN AOUT{ch}, %f",
+        """ Control the voltage on the corresponding slow analog output channel,
+        range is [0, 1.8]V""",
         validator=truncated_range,
         values=[0, 1.8],
     )
@@ -199,6 +200,7 @@ class AnalogOutputFastChannel(Channel):
         output waveform in V, from 0 V to 1 V.""",
         validator=strict_range,
         values=AMPLITUDES,
+        dynamic=True,
     )
 
     OFFSETS = [-0.995, +0.995]  # in V
@@ -211,6 +213,7 @@ class AnalogOutputFastChannel(Channel):
         """,
         validator=strict_range,
         values=OFFSETS,
+        dynamic=True,
     )
 
     PHASES = (-360, 360)  # in degrees
