@@ -22,13 +22,19 @@
 # THE SOFTWARE.
 #
 
+import locale
 from typing import Any
 
 import pytest
 
 from pymeasure.display.Qt import QtCore, QtGui, QtWidgets
-from pymeasure.display.widgets.sequencer_widget import ComboBoxDelegate, SequencerWidget
-from pymeasure.experiment import Procedure
+from pymeasure.display.widgets import sequencer_widget
+from pymeasure.display.widgets.sequencer_widget import (
+    ComboBoxDelegate,
+    SequenceDialog,
+    SequencerWidget,
+)
+from pymeasure.experiment import FloatParameter, Procedure
 
 
 class _FakeProcedure(Procedure):
@@ -46,6 +52,75 @@ class _FakeParent(QtWidgets.QWidget):
 
     def queue(self, procedure: Procedure | None = None) -> None:
         self.queued = procedure
+
+
+class _NonAsciiProcedure(Procedure):
+    current = FloatParameter("Current (µA)")
+    angle = FloatParameter("Winkel für 測定 (°)")
+
+    DATA_COLUMNS = []
+
+
+NON_ASCII_SEQUENCE = '- "Current (µA)", "[1, 2]"\n-- "Winkel für 測定 (°)", "[3]"'
+
+
+@pytest.fixture
+def non_ascii_widget(qtbot):
+    parent = _FakeParent()
+    parent.procedure_class = _NonAsciiProcedure
+    qtbot.addWidget(parent)
+    widget = SequencerWidget(inputs=["current", "angle"], parent=parent)
+    qtbot.addWidget(widget)
+    return widget
+
+
+def test_save_and_load_non_ascii_sequence(non_ascii_widget, monkeypatch, tmp_path):
+    source = tmp_path / "source.txt"
+    source.write_text(NON_ASCII_SEQUENCE, encoding="utf-8")
+    saved = tmp_path / "saved.txt"
+
+    class _FakeDialog:
+        def __init__(self, save=False):
+            pass
+
+        def exec(self):
+            return True
+
+        def selectedFiles(self):
+            return [str(saved)]
+
+    monkeypatch.setattr(sequencer_widget, "SequenceDialog", _FakeDialog)
+
+    non_ascii_widget.load_sequence(filename=str(source))
+    non_ascii_widget.save_sequence()
+
+    assert saved.read_text(encoding="utf-8") == NON_ASCII_SEQUENCE
+
+
+def test_load_sequence_in_locale_encoding(non_ascii_widget, monkeypatch, tmp_path):
+    """Files saved by older versions remain readable."""
+    monkeypatch.setattr(locale, "getencoding", lambda: "cp1252")
+    path = tmp_path / "old.txt"
+    path.write_text('- "Current (µA)", "[1, 2]"', encoding="cp1252")
+
+    non_ascii_widget.load_sequence(filename=str(path))
+
+    assert [str(item) for item in non_ascii_widget.data._sequences] == [
+        '- "Current (µA)", "[1, 2]"'
+    ]
+
+
+def test_preview_non_ascii_sequence(qtbot, tmp_path):
+    path = tmp_path / "sequence.txt"
+    path.write_text(NON_ASCII_SEQUENCE, encoding="utf-8")
+    dialog = SequenceDialog()
+    qtbot.addWidget(dialog)
+
+    dialog.update_preview(str(path))
+
+    model = dialog.preview_param.model()
+    assert model is not None
+    assert model.data(model.index(0, 1)) == "Current (µA)"
 
 
 def test_fake_parent_constructs(qtbot):
