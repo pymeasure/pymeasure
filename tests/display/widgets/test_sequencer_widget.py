@@ -22,7 +22,8 @@
 # THE SOFTWARE.
 #
 
-import locale
+import codecs
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -76,7 +77,7 @@ def non_ascii_widget(qtbot):
 
 def test_save_and_load_non_ascii_sequence(non_ascii_widget, monkeypatch, tmp_path):
     source = tmp_path / "source.txt"
-    source.write_text(NON_ASCII_SEQUENCE, encoding="utf-8")
+    source.write_text(NON_ASCII_SEQUENCE, encoding="utf-8-sig")
     saved = tmp_path / "saved.txt"
 
     class _FakeDialog:
@@ -94,25 +95,37 @@ def test_save_and_load_non_ascii_sequence(non_ascii_widget, monkeypatch, tmp_pat
     non_ascii_widget.load_sequence(filename=str(source))
     non_ascii_widget.save_sequence()
 
-    assert saved.read_text(encoding="utf-8") == NON_ASCII_SEQUENCE
+    assert saved.read_bytes().startswith(codecs.BOM_UTF8)
+    assert saved.read_text(encoding="utf-8-sig") == NON_ASCII_SEQUENCE
 
 
-def test_load_sequence_in_locale_encoding(non_ascii_widget, monkeypatch, tmp_path):
+@pytest.mark.parametrize(
+    ("name", "encoding"),
+    [
+        ("Current (µA)", "cp1252"),
+        ("偏压", "gbk"),  # these bytes are valid UTF-8 as well
+    ],
+)
+def test_read_sequence_file_in_locale_encoding(monkeypatch, tmp_path, name, encoding):
     """Files saved by older versions remain readable."""
-    monkeypatch.setattr(locale, "getencoding", lambda: "cp1252")
+    sequence = f'- "{name}", "[1, 2]"'
     path = tmp_path / "old.txt"
-    path.write_text('- "Current (µA)", "[1, 2]"', encoding="cp1252")
+    path.write_text(sequence, encoding=encoding)
+    read_text = Path.read_text
+    # Emulate a computer with that locale encoding, which is used for `encoding=None`.
+    locale_encoding = encoding
+    monkeypatch.setattr(
+        Path,
+        "read_text",
+        lambda self, encoding=None: read_text(self, encoding=encoding or locale_encoding),
+    )
 
-    non_ascii_widget.load_sequence(filename=str(path))
-
-    assert [str(item) for item in non_ascii_widget.data._sequences] == [
-        '- "Current (µA)", "[1, 2]"'
-    ]
+    assert sequencer_widget._read_sequence_file(str(path)).read() == sequence
 
 
 def test_preview_non_ascii_sequence(qtbot, tmp_path):
     path = tmp_path / "sequence.txt"
-    path.write_text(NON_ASCII_SEQUENCE, encoding="utf-8")
+    path.write_text(NON_ASCII_SEQUENCE, encoding="utf-8-sig")
     dialog = SequenceDialog()
     qtbot.addWidget(dialog)
 
