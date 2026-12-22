@@ -99,7 +99,7 @@ def test_error_reply_on_read():
 ))
 def test_actions(method, command):
     with expected_protocol(TSI3082, [(command, "OK")]) as inst:
-        getattr(inst, method)()
+        assert getattr(inst, method)() == "OK"
 
 
 def test_action_error():

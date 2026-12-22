@@ -355,10 +355,8 @@ class TSI3082(Instrument):
     # ------------------------------------------------------------------
     def start_scan(self):
         """Start an SMPS scan (DOSCAN)."""
-        self.write("DOSCAN")
-        self.check_set_errors()
+        return self.ask("DOSCAN")
 
     def abort_scan(self):
         """Stop an SMPS scan (DOABORTSCAN)."""
-        self.write("DOABORTSCAN")
-        self.check_set_errors()
+        return self.ask("DOABORTSCAN")
