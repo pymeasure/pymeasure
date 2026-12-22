@@ -23,6 +23,7 @@
 #
 
 import logging
+from enum import IntFlag
 from typing import NamedTuple
 
 from pymeasure.instruments import Instrument
@@ -35,51 +36,77 @@ log = logging.getLogger(__name__)
 log.addHandler(logging.NullHandler())
 
 
-#: Meaning of the bits returned by :attr:`TSI3082.errors` (manual Table C-2, RMERRORS).
-CLASSIFIER_ERRORS = {
-    0: "Impactor delta pressure > 5 cm H2O but no impactor present",
-    2: "Impactor delta pressure < 5 cm H2O but impactor is present",
-    3: "Impactor dP > 9.75 kPa",
-    4: "No DMA detected",
-    5: "Sheath flow rate 2% greater than setpoint for longer than 30 s",
-    6: "High voltage outside range of setpoint",
-    7: "Built-in self-test failed",
-    8: "Case temperature > 50 °C or < 5 °C",
-    9: "X-ray and radioactive neutralizer both installed",
-    10: "X-ray runtime hours too high",
-    11: "Corrupt detector data",
-    16: "Absolute pressure sensor < 17 kPa or > 128 kPa",
-    18: "Blower over current",
-    19: "Detector efficiency file missing or not monotonic",
-    20: "Charge correction file missing",
-    21: "Data logging error",
-    24: "Detector firmware not supported",
-    25: "Sheath flow rate is stabilizing from a setpoint change",
+class ClassifierErrors(IntFlag):
+    """Bits of :attr:`TSI3082.errors` (manual Table C-2, RMERRORS)."""
+
+    IMPACTOR_MISSING = 1 << 0
+    IMPACTOR_UNEXPECTED = 1 << 2
+    IMPACTOR_PRESSURE_HIGH = 1 << 3
+    NO_DMA = 1 << 4
+    SHEATH_FLOW_HIGH = 1 << 5
+    HIGH_VOLTAGE_OUT_OF_RANGE = 1 << 6
+    SELF_TEST_FAILED = 1 << 7
+    CASE_TEMPERATURE = 1 << 8
+    NEUTRALIZER_CONFLICT = 1 << 9
+    XRAY_RUNTIME = 1 << 10
+    CORRUPT_DETECTOR_DATA = 1 << 11
+    ABSOLUTE_PRESSURE = 1 << 16
+    BLOWER_OVERCURRENT = 1 << 18
+    EFFICIENCY_FILE = 1 << 19
+    CHARGE_CORRECTION_FILE = 1 << 20
+    DATA_LOGGING = 1 << 21
+    DETECTOR_FIRMWARE = 1 << 24
+    SHEATH_FLOW_STABILIZING = 1 << 25
+
+
+class DetectorErrors(IntFlag):
+    """Bits of :attr:`TSI3082.detector_errors` (manual Table C-2, RMDETERRORS)."""
+
+    ABSOLUTE_PRESSURE = 1 << 0
+    WATER_SEPARATOR_TEMPERATURE = 1 << 1
+    SATURATOR_TEMPERATURE = 1 << 2
+    CONDENSER_TEMPERATURE = 1 << 3
+    OPTICS_TEMPERATURE = 1 << 4
+    GROWTH_TUBE_TEMPERATURE = 1 << 5
+    INLET_FLOW_RATE = 1 << 6
+    AEROSOL_FLOW_RATE = 1 << 7
+    LASER_CURRENT = 1 << 8
+    LIQUID_LEVEL = 1 << 9
+    CONCENTRATION = 1 << 10
+    INLET_TEMPERATURE = 1 << 11
+    VACUUM_LEVEL = 1 << 12
+    PULSE_HEIGHT = 1 << 13
+    PHOTOMETRIC_MODE = 1 << 14
+    NOZZLE_PRESSURE = 1 << 15
+
+
+_CLASSIFIER_ERROR_TEXT = {
+    ClassifierErrors.IMPACTOR_MISSING: "Impactor delta pressure > 5 cm H2O but no impactor present",
+    ClassifierErrors.IMPACTOR_UNEXPECTED: (
+        "Impactor delta pressure < 5 cm H2O but impactor is present"),
+    ClassifierErrors.IMPACTOR_PRESSURE_HIGH: "Impactor dP > 9.75 kPa",
+    ClassifierErrors.NO_DMA: "No DMA detected",
+    ClassifierErrors.SHEATH_FLOW_HIGH: (
+        "Sheath flow rate 2% greater than setpoint for longer than 30 s"),
+    ClassifierErrors.HIGH_VOLTAGE_OUT_OF_RANGE: "High voltage outside range of setpoint",
+    ClassifierErrors.SELF_TEST_FAILED: "Built-in self-test failed",
+    ClassifierErrors.CASE_TEMPERATURE: "Case temperature > 50 °C or < 5 °C",
+    ClassifierErrors.NEUTRALIZER_CONFLICT: "X-ray and radioactive neutralizer both installed",
+    ClassifierErrors.XRAY_RUNTIME: "X-ray runtime hours too high",
+    ClassifierErrors.CORRUPT_DETECTOR_DATA: "Corrupt detector data",
+    ClassifierErrors.ABSOLUTE_PRESSURE: "Absolute pressure sensor < 17 kPa or > 128 kPa",
+    ClassifierErrors.BLOWER_OVERCURRENT: "Blower over current",
+    ClassifierErrors.EFFICIENCY_FILE: "Detector efficiency file missing or not monotonic",
+    ClassifierErrors.CHARGE_CORRECTION_FILE: "Charge correction file missing",
+    ClassifierErrors.DATA_LOGGING: "Data logging error",
+    ClassifierErrors.DETECTOR_FIRMWARE: "Detector firmware not supported",
+    ClassifierErrors.SHEATH_FLOW_STABILIZING: (
+        "Sheath flow rate is stabilizing from a setpoint change"),
 }
 
-#: Meaning of the bits returned by :attr:`TSI3082.detector_errors` (RMDETERRORS).
-DETECTOR_ERRORS = {
-    0: "Absolute pressure",
-    1: "Water separator temperature",
-    2: "Saturator temperature",
-    3: "Condenser temperature",
-    4: "Optics temperature",
-    5: "Growth tube temperature",
-    6: "Inlet flow rate",
-    7: "Aerosol flow rate",
-    8: "Laser current",
-    9: "Liquid level",
-    10: "Concentration",
-    11: "Inlet temperature",
-    12: "Vacuum level",
-    13: "Pulse height",
-    14: "Photometric mode",
-    15: "Nozzle pressure",
-}
 
-
-def _decode_bits(value, table):
-    return [text for bit, text in table.items() if value >> bit & 1]
+def _flag_texts(flags, texts):
+    return [texts[flag] for flag in texts if flag in flags]
 
 
 class ScanParameters(NamedTuple):
@@ -124,45 +151,42 @@ class TSI3082(Instrument):
     Replies end with ``\\r\\n``. A write command is answered with the value the
     instrument accepted (for example ``WSSHFLOW 3`` returns ``3.0``; the manual says
     ``PARAMETER SENT``, which is also accepted) or with ``ERROR``. That reply is read
-    after each write, and :class:`ConnectionError` is raised on ``ERROR``.
+    after each write. The instrument answers ``ERROR`` if it does not understand the
+    command or its parameter, which raises a :class:`ValueError`.
 
     :param adapter: pyvisa resource name or :class:`~pymeasure.adapters.Adapter`.
     :param name: instrument name.
     """
 
     def __init__(self, adapter, name="TSI 3082 Electrostatic Classifier", **kwargs):
-        kwargs.setdefault("write_termination", "\r")
-        kwargs.setdefault("read_termination", "\n")
-        kwargs.setdefault("timeout", 3000)
-        super().__init__(adapter, name, **kwargs)
+        super().__init__(
+            adapter,
+            name,
+            write_termination="\r",
+            read_termination="\r\n",
+            timeout=3000,
+            **kwargs,
+        )
 
-    # ------------------------------------------------------------------
-    # Communication helpers
-    # ------------------------------------------------------------------
     def read(self, **kwargs):
-        """Read a reply without its surrounding whitespace (replies end with ``\\r\\n``).
+        """Read a reply.
 
-        :raises ConnectionError: if the instrument replies ``ERROR``.
+        :raises ValueError: if the instrument replies ``ERROR``, i.e. it did not
+            understand the command or its parameter.
         """
-        reply = super().read(**kwargs).strip()
+        reply = super().read(**kwargs)
         if reply.upper().startswith("ERROR"):
-            raise ConnectionError(f"{self.name} replied ERROR")
+            raise ValueError(f"{self.name} rejected the command (invalid syntax or parameter)")
         return reply
 
     def check_set_errors(self):
-        """Consume the reply to a write command and raise on ``ERROR``.
+        """Consume the reply to a write command, raising :class:`ValueError` on ``ERROR``.
 
-        The 3082 echoes the accepted value (or ``PARAMETER SENT``); :meth:`read`
-        raises :class:`ConnectionError` if the reply is ``ERROR``.
+        The 3082 echoes the accepted value (or ``PARAMETER SENT``).
         """
         reply = self.read()
         log.debug("%s write reply: %r", self.name, reply)
         return []
-
-    def _do(self, command):
-        """Send a DO command and consume its reply (raises on ``ERROR``)."""
-        self.write(command)
-        return self.read()
 
     # ------------------------------------------------------------------
     # Identification
@@ -193,11 +217,11 @@ class TSI3082(Instrument):
         check_set_errors=True,
     )
 
-    polarity = Instrument.control(
+    polarity_positive_enabled = Instrument.control(
         "RSHVPOL", "WSHVPOL %d",
-        """Control the high-voltage polarity (str strictly in ``negative``, ``positive``).""",
+        """Control the high-voltage polarity (bool, True means positive, False negative).""",
         validator=strict_discrete_set,
-        values={"negative": 0, "positive": 1},
+        values={True: 1, False: 0},
         map_values=True,
         cast=int,
         check_set_errors=True,
@@ -309,25 +333,32 @@ class TSI3082(Instrument):
 
     status = Instrument.measurement("RMSTATUS", "Get the status bit field (int).", cast=int)
     errors = Instrument.measurement(
-        "RMERRORS", "Get the classifier error bit field (int), see :attr:`error_messages`.",
-        cast=int)
+        "RMERRORS", "Get the classifier errors (:class:`ClassifierErrors`).",
+        cast=int, get_process=ClassifierErrors)
     detector_errors = Instrument.measurement(
-        "RMDETERRORS", "Get the detector error bit field (int).", cast=int)
+        "RMDETERRORS", "Get the detector errors (:class:`DetectorErrors`).",
+        cast=int, get_process=DetectorErrors)
 
     @property
     def error_messages(self):
         """Get the active classifier and detector errors as a list of strings."""
-        return (_decode_bits(self.errors, CLASSIFIER_ERRORS)
-                + ["Detector: " + e for e in _decode_bits(self.detector_errors,
-                                                          DETECTOR_ERRORS)])
+        classifier_errors = self.errors
+        detector_errors = self.detector_errors
+        return _flag_texts(classifier_errors, _CLASSIFIER_ERROR_TEXT) + [
+            "Detector: " + flag.name.replace("_", " ").capitalize()
+            for flag in DetectorErrors
+            if flag in detector_errors
+        ]
 
     # ------------------------------------------------------------------
     # Actions
     # ------------------------------------------------------------------
     def start_scan(self):
         """Start an SMPS scan (DOSCAN)."""
-        return self._do("DOSCAN")
+        self.write("DOSCAN")
+        self.check_set_errors()
 
     def abort_scan(self):
         """Stop an SMPS scan (DOABORTSCAN)."""
-        return self._do("DOABORTSCAN")
+        self.write("DOABORTSCAN")
+        self.check_set_errors()
