@@ -1,6 +1,5 @@
-######################################
 TSI 3082 Electrostatic Classifier
-######################################
+#################################
 
 .. autoclass:: pymeasure.instruments.tsi.TSI3082
     :members:
@@ -8,3 +7,11 @@ TSI 3082 Electrostatic Classifier
 
 .. autoclass:: pymeasure.instruments.tsi.tsi3082.ScanParameters
     :members:
+
+.. autoclass:: pymeasure.instruments.tsi.tsi3082.ClassifierErrors
+    :members:
+    :undoc-members:
+
+.. autoclass:: pymeasure.instruments.tsi.tsi3082.DetectorErrors
+    :members:
+    :undoc-members:
