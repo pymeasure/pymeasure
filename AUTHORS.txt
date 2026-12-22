@@ -130,3 +130,4 @@ Dylan Pulver
 Thomas Hoffmann
 Andrew Jessop
 Jiale Ni
+Yoshinobu Naruse

@@ -22,12 +22,15 @@
 # THE SOFTWARE.
 #
 
+import codecs
 import logging
 import os
 from collections import ChainMap
 from collections.abc import Generator, Iterable, Iterator, Sequence
 from functools import partial
 from inspect import signature
+from io import StringIO
+from pathlib import Path
 from typing import Any, Protocol, cast, runtime_checkable
 
 from ...experiment.procedure import Procedure
@@ -36,6 +39,18 @@ from ..Qt import QtCore, QtGui, QtWidgets
 
 log = logging.getLogger(__name__)
 log.addHandler(logging.NullHandler())
+
+
+def _read_sequence_file(filename: str) -> StringIO:
+    """Read a sequence file.
+
+    Files with a byte order mark (BOM) are UTF-8. Older versions saved the files without a BOM in
+    the locale encoding.
+    """
+    path = Path(filename)
+    with path.open("rb") as file_object:
+        has_bom = file_object.read(len(codecs.BOM_UTF8)) == codecs.BOM_UTF8
+    return StringIO(path.read_text(encoding="utf-8-sig" if has_bom else "locale"))
 
 
 class SequencerTreeModel(QtCore.QAbstractItemModel):
@@ -433,8 +448,7 @@ class SequenceDialog(QtWidgets.QFileDialog):
 
     def update_preview(self, filename: str) -> None:
         if not os.path.isdir(filename) and filename != '':
-            with open(filename) as file_object:
-                data = SequenceHandler(file_obj=file_object)
+            data = SequenceHandler(file_obj=_read_sequence_file(filename))
             tree_model = SequencerTreeModel(data=data)
             self.preview_param.setModel(tree_model)
             self.preview_param.expandAll()
@@ -681,7 +695,7 @@ class SequencerWidget(QtWidgets.QWidget):
         dialog = SequenceDialog(save=True)
         if dialog.exec():
             filename = dialog.selectedFiles()[0]
-            with open(filename, 'w') as file_object:
+            with open(filename, 'w', encoding="utf-8-sig") as file_object:
                 self.tree.save(file_object)
             log.info(f'Saved sequence file {filename}')
 
@@ -702,9 +716,8 @@ class SequencerWidget(QtWidgets.QWidget):
             else:
                 return
 
-        with open(filename) as file_object:
-            model = self.tree.model()
-            if model is None:
-                raise RuntimeError("The sequencer has no model.")
-            model.load(file_object, append=append_flag)
+        model = self.tree.model()
+        if model is None:
+            raise RuntimeError("The sequencer has no model.")
+        model.load(_read_sequence_file(filename), append=append_flag)
         self.tree.expandAll()
