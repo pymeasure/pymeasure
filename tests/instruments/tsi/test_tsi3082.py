@@ -80,6 +80,11 @@ def test_scan_parameters_out_of_range():
         inst.scan_parameters = (20, 500, 10000, 500, 1000, 13.1, 20000, -1)
 
 
+def test_timeout_is_configurable():
+    with expected_protocol(TSI3082, [], timeout=10000) as inst:
+        assert inst.adapter is not None
+
+
 def test_error_reply_on_write():
     with (
         expected_protocol(TSI3082, [("WSSHFLOW 3", "ERROR")]) as inst,

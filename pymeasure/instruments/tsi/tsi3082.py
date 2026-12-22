@@ -159,12 +159,12 @@ class TSI3082(Instrument):
     """
 
     def __init__(self, adapter, name="TSI 3082 Electrostatic Classifier", **kwargs):
+        kwargs.setdefault("timeout", 3000)
         super().__init__(
             adapter,
             name,
             write_termination="\r",
             read_termination="\r\n",
-            timeout=3000,
             **kwargs,
         )
 
