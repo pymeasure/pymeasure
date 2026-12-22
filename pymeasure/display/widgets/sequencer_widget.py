@@ -50,7 +50,7 @@ def _read_sequence_file(filename: str) -> StringIO:
     path = Path(filename)
     with path.open("rb") as file_object:
         has_bom = file_object.read(len(codecs.BOM_UTF8)) == codecs.BOM_UTF8
-    return StringIO(path.read_text(encoding="utf-8-sig" if has_bom else None))
+    return StringIO(path.read_text(encoding="utf-8-sig" if has_bom else "locale"))
 
 
 class SequencerTreeModel(QtCore.QAbstractItemModel):

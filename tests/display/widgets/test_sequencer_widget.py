@@ -112,12 +112,12 @@ def test_read_sequence_file_in_locale_encoding(monkeypatch, tmp_path, name, enco
     path = tmp_path / "old.txt"
     path.write_text(sequence, encoding=encoding)
     read_text = Path.read_text
-    # Emulate a computer with that locale encoding, which is used for `encoding=None`.
-    locale_encoding = encoding
+    # Emulate a computer with that locale encoding.
+    encodings = {"locale": encoding}
     monkeypatch.setattr(
         Path,
         "read_text",
-        lambda self, encoding=None: read_text(self, encoding=encoding or locale_encoding),
+        lambda self, encoding: read_text(self, encoding=encodings.get(encoding, encoding)),
     )
 
     assert sequencer_widget._read_sequence_file(str(path)).read() == sequence
