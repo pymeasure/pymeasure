@@ -87,6 +87,7 @@ Instruments by manufacturer:
    thorlabs/index
    thyracont/index
    toptica/index
+   tsi/index
    unit/index
    velleman/index
    yokogawa/index
