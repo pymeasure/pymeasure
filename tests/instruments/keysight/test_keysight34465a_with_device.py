@@ -25,6 +25,7 @@
 import pytest
 
 from pymeasure.instruments.keysight import Keysight34465A
+from pymeasure.instruments.keysight.keysight34465a import MeasurementFunction
 
 
 @pytest.fixture(scope="module")
@@ -39,5 +40,5 @@ def instrument(connected_device_address):
 
 def test_connected_device_identification_and_single_read(instrument):
     assert "34465A" in instrument.id
-    instrument.configure("DCV")
+    instrument.configure(MeasurementFunction.DCV)
     assert isinstance(instrument.measure(), float)

@@ -26,6 +26,7 @@ import pytest
 
 from pymeasure.adapters.protocol import ProtocolAdapter
 from pymeasure.instruments.keysight import Keysight34465A
+from pymeasure.instruments.keysight.keysight34465a import MeasurementFunction
 from pymeasure.test import expected_protocol
 
 # SCPI choices below follow the manufacturer-authored Keysight Truevolt Series Operating and
@@ -42,14 +43,14 @@ def _checked_writes(*commands):
 @pytest.mark.parametrize(
     ("function", "range_", "command"),
     [
-        ("dcv", 10.0, "CONF:VOLT:DC 10"),
-        ("DCI", 10.0, "CONF:CURR:DC 10"),
-        ("RES", 1000.0, "CONF:RES 1000"),
-        ("FRES", 100.0, "CONF:FRES 100"),
-        ("FREQ", None, "CONF:FREQ"),
-        ("PER", None, "CONF:PER"),
-        ("CONT", None, "CONF:CONT"),
-        ("DIOD", None, "CONF:DIOD"),
+        (MeasurementFunction.DCV, 10.0, "CONF:VOLT:DC 10"),
+        (MeasurementFunction.DCI, 10.0, "CONF:CURR:DC 10"),
+        (MeasurementFunction.RES, 1000.0, "CONF:RES 1000"),
+        (MeasurementFunction.FRES, 100.0, "CONF:FRES 100"),
+        (MeasurementFunction.FREQ, None, "CONF:FREQ"),
+        (MeasurementFunction.PER, None, "CONF:PER"),
+        (MeasurementFunction.CONT, None, "CONF:CONT"),
+        (MeasurementFunction.DIOD, None, "CONF:DIOD"),
     ],
 )
 def test_configure_functions(function, range_, command):
@@ -58,6 +59,42 @@ def test_configure_functions(function, range_, command):
         Keysight34465A, [(command, None), _NO_ERROR]
     ) as instrument:
         instrument.configure(function, range_=range_)
+
+
+@pytest.mark.parametrize("function", ["unknown", "DCV", "dcv", None])
+def test_configure_rejects_invalid_function_before_io(function):
+    with expected_protocol(Keysight34465A, []) as instrument:
+        instrument._expected_readings = 2
+        with pytest.raises(ValueError):
+            instrument.configure(function)
+        assert instrument._expected_readings == 2
+
+
+@pytest.mark.parametrize(
+    ("function", "range_", "commands"),
+    [
+        ("CURR:DC", "auto", ["CONF:CURR:DC AUTO", "CURR:DC:ZERO:AUTO 1"]),
+        ("FRES", "Auto", ["CONF:FRES AUTO", "RES:ZERO:AUTO 1"]),
+    ],
+)
+def test_configure_resolves_native_enum_values_and_auto_range(function, range_, commands):
+    with expected_protocol(Keysight34465A, _checked_writes(*commands)) as instrument:
+        instrument.configure(function, range_=range_, autozero_enabled=True)
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "commands"),
+    [
+        ({"range_": True}, ["CONF:VOLT:DC 1"]),
+        ({"nplc": True}, ["CONF:VOLT:DC", "VOLT:DC:NPLC 1"]),
+        ({"autozero_enabled": 1}, ["CONF:VOLT:DC", "VOLT:DC:ZERO:AUTO 1"]),
+    ],
+)
+def test_configure_accepts_values_equal_to_allowed_members(kwargs, commands):
+    with expected_protocol(Keysight34465A, _checked_writes(*commands)) as instrument:
+        instrument._expected_readings = 2
+        instrument.configure(MeasurementFunction.DCV, **kwargs)
+        assert instrument._expected_readings is None
 
 
 def test_configure_frequency_range_means_input_voltage_range():
@@ -71,38 +108,31 @@ def test_configure_frequency_range_means_input_voltage_range():
             _NO_ERROR,
         ],
     ) as instrument:
-        instrument.configure("FREQ", range_=10.0)
+        instrument.configure(MeasurementFunction.FREQ, range_=10.0)
 
 
 def test_configure_validates_before_write():
-    adapter = ProtocolAdapter([])
-    instrument = Keysight34465A(adapter)
-
-    with pytest.raises(ValueError, match="does not support NPLC"):
-        instrument.configure("FREQ", range_=10.0, nplc=1.0)
-
-    assert adapter._index == 0
-    assert adapter._write_buffer is None
+    with expected_protocol(Keysight34465A, []) as instrument:
+        instrument._expected_readings = 2
+        with pytest.raises(ValueError, match="does not support NPLC"):
+            instrument.configure(MeasurementFunction.FREQ, range_=10.0, nplc=1.0)
+        assert instrument._expected_readings == 2
 
 
 def test_configure_rejects_fixed_range_for_continuity():
-    adapter = ProtocolAdapter([])
-    instrument = Keysight34465A(adapter)
-
-    with pytest.raises(ValueError, match="does not support a selectable range"):
-        instrument.configure("CONT", range_=100.0)
-
-    assert adapter._index == 0
+    with expected_protocol(Keysight34465A, []) as instrument:
+        instrument._expected_readings = 2
+        with pytest.raises(ValueError, match="does not support a selectable range"):
+            instrument.configure(MeasurementFunction.CONT, range_=100.0)
+        assert instrument._expected_readings == 2
 
 
 def test_configure_rejects_auto_range_for_diode():
-    adapter = ProtocolAdapter([])
-    instrument = Keysight34465A(adapter)
-
-    with pytest.raises(ValueError, match="does not support a selectable range"):
-        instrument.configure("DIOD", range_="AUTO")
-
-    assert adapter._index == 0
+    with expected_protocol(Keysight34465A, []) as instrument:
+        instrument._expected_readings = 2
+        with pytest.raises(ValueError, match="does not support a selectable range"):
+            instrument.configure(MeasurementFunction.DIOD, range_="AUTO")
+        assert instrument._expected_readings == 2
 
 
 def test_configure_dig_nplc_checks_installed_option_before_writing():
@@ -117,7 +147,7 @@ def test_configure_dig_nplc_checks_installed_option_before_writing():
             _NO_ERROR,
         ],
     ) as instrument:
-        instrument.configure("DCV", nplc=0.001)
+        instrument.configure(MeasurementFunction.DCV, nplc=0.001)
 
 
 def test_four_wire_autozero_uses_two_wire_scpi_command():
@@ -133,7 +163,7 @@ def test_four_wire_autozero_uses_two_wire_scpi_command():
             _NO_ERROR,
         ],
     ) as instrument:
-        instrument.configure("FRES", nplc=1.0, autozero_enabled=True)
+        instrument.configure(MeasurementFunction.FRES, nplc=1.0, autozero_enabled=True)
 
 
 def test_configure_can_enable_autozero_with_fast_nplc():
@@ -149,14 +179,15 @@ def test_configure_can_enable_autozero_with_fast_nplc():
             _NO_ERROR,
         ],
     ) as instrument:
-        instrument.configure("DCV", nplc=0.2, autozero_enabled=True)
+        instrument.configure(MeasurementFunction.DCV, nplc=0.2, autozero_enabled=True)
 
 
 def test_configure_rejects_dig_nplc_without_option_before_writing():
-    with expected_protocol(Keysight34465A, [("*OPT?", "0")]) as instrument, pytest.raises(
-        ValueError, match="requires the optional DIG option"
-    ):
-        instrument.configure("DCV", nplc=0.001)
+    with expected_protocol(Keysight34465A, [("*OPT?", "0")]) as instrument:
+        instrument._expected_readings = 2
+        with pytest.raises(ValueError, match="requires the optional DIG option"):
+            instrument.configure(MeasurementFunction.DCV, nplc=0.001)
+        assert instrument._expected_readings == 2
 
 
 def test_set_internal_trigger_source_checks_dig_option():
@@ -193,7 +224,7 @@ def test_configure_stops_after_scpi_error():
             _NO_ERROR,
         ],
     ) as instrument, pytest.raises(RuntimeError, match="reported SCPI errors"):
-        instrument.configure("DCV", nplc=1.0)
+        instrument.configure(MeasurementFunction.DCV, nplc=1.0)
 
 
 def test_arm_stops_after_init_scpi_error_without_fetching():
@@ -234,7 +265,7 @@ def test_configure_frequency_autorange():
             _NO_ERROR,
         ],
     ) as instrument:
-        instrument.configure("PER", range_="AUTO")
+        instrument.configure(MeasurementFunction.PER, range_="AUTO")
 
 
 def test_voltage_range_and_autorange_properties():
@@ -546,56 +577,115 @@ def test_adapter_read_error_propagates(error):
 
 
 @pytest.mark.parametrize(
-    ("method_name", "args", "kwargs"),
+    ("property_name", "value", "command"),
     [
-        ("configure", ("unknown",), {}),
-        ("configure", ("DCV",), {"range_": 0.5}),
-        ("configure", ("DCV",), {"range_": True}),
-        ("configure", ("CONT",), {"range_": 100.0}),
-        ("configure", ("FREQ",), {"nplc": 1.0}),
-        ("configure", ("DCV",), {"nplc": 0.5}),
-        ("configure", ("DCV",), {"nplc": True}),
-        ("configure", ("DCV",), {"autozero_enabled": 1}),
-        ("acquire", (True,), {}),
-        ("acquire", (2.5,), {}),
-        ("acquire", (50_001,), {}),
-        ("acquire", (10**400,), {}),
-        ("acquire", (2,), {"trigger_delay": float("nan")}),
-        ("arm", (2, 0), {}),
-        ("arm", (2,), {"trigger_delay": float("inf")}),
+        ("voltage_range", True, "VOLT:DC:RANG 1"),
+        ("trigger_delay", False, "TRIG:DEL 0"),
+        ("display_enabled", 1, "DISP:STAT 1"),
     ],
 )
-def test_invalid_composite_arguments_do_not_write(method_name, args, kwargs):
-    adapter = ProtocolAdapter([])
-    instrument = Keysight34465A(adapter)
-
-    with pytest.raises((TypeError, ValueError)):
-        getattr(instrument, method_name)(*args, **kwargs)
-
-    assert adapter._index == 0
-    assert adapter._write_buffer is None
+def test_control_accepts_values_equal_to_allowed_members(property_name, value, command):
+    with expected_protocol(Keysight34465A, _checked_writes(command)) as instrument:
+        setattr(instrument, property_name, value)
 
 
 @pytest.mark.parametrize(
-    ("property_name", "value"),
+    ("delay", "command", "invalid_source"),
     [
-        ("voltage_range", 0.5),
-        ("voltage_range", True),
-        ("sample_count", True),
-        ("sample_count", 1.5),
-        ("trigger_count", 0),
-        ("trigger_delay", float("nan")),
-        ("trigger_delay", False),
-        ("display_enabled", 1),
-        ("trigger_source", "INT"),
+        (0.12345678901234, "TRIG:DEL 0.123456789012", None),
+        (1e-6, "TRIG:DEL 1e-06", None),
+        (False, "TRIG:DEL 0", None),
+        (3600.0, "TRIG:DEL 3600", None),
+        (-0.1, None, None),
+        (3600.1, None, None),
+        pytest.param(None, None, "unknown", id="invalid-trigger-source"),
     ],
 )
-def test_invalid_control_values_do_not_write(property_name, value):
-    adapter = ProtocolAdapter([])
-    instrument = Keysight34465A(adapter)
+def test_trigger_delay_and_trigger_source_validation(delay, command, invalid_source):
+    if command is None:
+        with expected_protocol(Keysight34465A, []) as instrument:
+            instrument._expected_readings = 2
+            if invalid_source is not None:
+                with pytest.raises(ValueError):
+                    instrument.set_trigger_source(invalid_source)
+            else:
+                with pytest.raises(ValueError):
+                    instrument.trigger_delay = delay
+                with pytest.raises(ValueError):
+                    instrument.arm(1, trigger_delay=delay)
+                with pytest.raises(ValueError):
+                    instrument.acquire(1, trigger_delay=delay)
+            assert instrument._expected_readings == 2
+        return
 
-    with pytest.raises((TypeError, ValueError)):
-        setattr(instrument, property_name, value)
+    with expected_protocol(
+        Keysight34465A,
+        [
+            *_checked_writes(command),
+            *_checked_writes(
+                "ABOR", "TRIG:SOUR BUS", "SAMP:COUN 1", "TRIG:COUN 1", command, "INIT"
+            ),
+            *_checked_writes(
+                "ABOR", "TRIG:SOUR IMM", "SAMP:COUN 1", "TRIG:COUN 1", command, "INIT"
+            ),
+            *_checked_writes("FORM:DATA ASC"),
+            ("FETC?", "1"),
+            _NO_ERROR,
+        ],
+    ) as instrument:
+        instrument.trigger_delay = delay
+        instrument.arm(1, trigger_delay=delay)
+        assert instrument.acquire(1, trigger_delay=delay) == [1.0]
 
-    assert adapter._index == 0
-    assert adapter._write_buffer is None
+
+@pytest.mark.parametrize(
+    ("method_name", "args", "kwargs", "error"),
+    [
+        ("configure", (MeasurementFunction.DCV,), {"range_": 0.5}, ValueError),
+        ("configure", (MeasurementFunction.CONT,), {"range_": 100.0}, ValueError),
+        ("configure", (MeasurementFunction.FREQ,), {"nplc": 1.0}, ValueError),
+        ("configure", (MeasurementFunction.DCV,), {"nplc": 0.5}, ValueError),
+        (
+            "configure",
+            (MeasurementFunction.DCV,),
+            {"nplc": 0.001, "autozero_enabled": 2},
+            ValueError,
+        ),
+        ("acquire", (True,), {}, TypeError),
+        ("acquire", (2.0,), {}, TypeError),
+        ("acquire", (2.5,), {}, TypeError),
+        ("acquire", (50_001,), {}, ValueError),
+        ("acquire", (10**400,), {}, ValueError),
+        ("acquire", (2,), {"trigger_delay": float("nan")}, ValueError),
+        ("arm", (2, 0), {}, ValueError),
+        ("arm", (2,), {"trigger_delay": float("inf")}, ValueError),
+        ("set_trigger_source", (1,), {}, ValueError),
+    ],
+)
+def test_invalid_composite_arguments_do_not_write(method_name, args, kwargs, error):
+    with expected_protocol(Keysight34465A, []) as instrument:
+        instrument._expected_readings = 2
+        with pytest.raises(error):
+            getattr(instrument, method_name)(*args, **kwargs)
+        assert instrument._expected_readings == 2
+
+
+@pytest.mark.parametrize(
+    ("property_name", "value", "error"),
+    [
+        ("voltage_range", 0.5, ValueError),
+        ("sample_count", True, TypeError),
+        ("sample_count", 1.5, TypeError),
+        ("trigger_count", 0, ValueError),
+        ("trigger_delay", float("nan"), ValueError),
+        ("trigger_delay", float("inf"), ValueError),
+        ("display_enabled", 2, ValueError),
+        ("trigger_source", "INT", ValueError),
+    ],
+)
+def test_invalid_control_values_do_not_write(property_name, value, error):
+    with expected_protocol(Keysight34465A, []) as instrument:
+        instrument._expected_readings = 2
+        with pytest.raises(error):
+            setattr(instrument, property_name, value)
+        assert instrument._expected_readings == 2

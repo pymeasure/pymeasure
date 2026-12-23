@@ -27,10 +27,10 @@ from __future__ import annotations
 import math
 import re
 from enum import StrEnum
-from numbers import Real
 from typing import Literal
 
 from pymeasure.instruments import AdapterType, Instrument, SCPIMixin
+from pymeasure.instruments.common_base import InstrumentProperty
 from pymeasure.instruments.validators import (
     strict_discrete_case_insensitive_set,
     strict_discrete_set,
@@ -55,29 +55,31 @@ _BASE_NPLC_VALUES = (0.02, 0.06, 0.2, 1.0, 10.0, 100.0)
 _DIG_NPLC_VALUES = (0.001, 0.002, 0.006)
 _TRIGGER_SOURCES = ("IMM", "EXT", "BUS")
 _ALL_TRIGGER_SOURCES = (*_TRIGGER_SOURCES, "INT")
+_DELAY_LIMITS = (0.0, 3600.0)
 _MAX_HARDWARE_COUNT = 1_000_000_000
 _STANDARD_CAPACITY = 50_000
 _MEM_CAPACITY = 2_000_000
 
 
-class _MeasurementFunction(StrEnum):
+class MeasurementFunction(StrEnum):
     """Map the supported function names to their SCPI equivalents."""
 
+    #: DC voltage.
     DCV = "VOLT:DC"
+    #: DC current.
     DCI = "CURR:DC"
+    #: Two-wire resistance.
     RES = "RES"
+    #: Four-wire resistance.
     FRES = "FRES"
+    #: Frequency.
     FREQ = "FREQ"
+    #: Period.
     PER = "PER"
+    #: Continuity.
     CONT = "CONT"
+    #: Diode test.
     DIOD = "DIOD"
-
-
-def _validate_bool(value: object, values: dict[bool, int]) -> bool:
-    # Integers 0 and 1 compare equal to the boolean keys.
-    if not isinstance(value, bool):
-        raise TypeError("Value must be True or False")
-    return strict_discrete_set(value, values)
 
 
 def _validate_count(value: object, limits: tuple[int, int]) -> int:
@@ -89,44 +91,23 @@ def _validate_count(value: object, limits: tuple[int, int]) -> int:
     return value
 
 
-def _validate_delay(value: object, limits: tuple[float, float]) -> float:
-    if isinstance(value, bool) or not isinstance(value, Real):
-        raise TypeError("Trigger delay must be a finite number of seconds")
-    return strict_range(float(value), limits)
-
-
-def _validate_discrete_number(value: object, allowed: tuple[float, ...]) -> float:
-    if isinstance(value, bool) or not isinstance(value, Real):
-        raise TypeError(f"Value must be one of {allowed}")
-    return strict_discrete_set(float(value), allowed)
-
-
-def _normalize_function(function: str) -> _MeasurementFunction:
-    if not isinstance(function, str):
-        raise TypeError("Function must be a string")
-    name = strict_discrete_set(function.upper(), _MeasurementFunction.__members__)
-    return _MeasurementFunction[name]
-
-
 def _validate_config_range(
-    function: _MeasurementFunction, value: object
+    function: MeasurementFunction, value: float | Literal["AUTO"]
 ) -> float | Literal["AUTO"]:
-    if function in (_MeasurementFunction.DCV, _MeasurementFunction.FREQ, _MeasurementFunction.PER):
+    if function in (MeasurementFunction.DCV, MeasurementFunction.FREQ, MeasurementFunction.PER):
         allowed = _DC_VOLTAGE_RANGES
-    elif function is _MeasurementFunction.DCI:
+    elif function is MeasurementFunction.DCI:
         allowed = _CURRENT_RANGES
-    elif function in (_MeasurementFunction.RES, _MeasurementFunction.FRES):
+    elif function in (MeasurementFunction.RES, MeasurementFunction.FRES):
         allowed = _RESISTANCE_RANGES
     else:
         raise ValueError(f"Function {function.name} does not support a selectable range")
-    if isinstance(value, str) and value.upper() == "AUTO":
-        return "AUTO"
-    return _validate_discrete_number(value, allowed)
+    return strict_discrete_case_insensitive_set(value, (*allowed, "AUTO"))
 
 
 def _format_scpi_number(value: float) -> str:
     """Format a supported finite value without scientific notation."""
-    return f"{value:.12f}".rstrip("0").rstrip(".")
+    return f"{float(value):.12f}".rstrip("0").rstrip(".")
 
 
 def _parse_integer_reply(value: float) -> int:
@@ -154,16 +135,17 @@ class Keysight34465A(SCPIMixin, Instrument):
     .. code-block:: python
 
         from pymeasure.instruments.keysight import Keysight34465A
+        from pymeasure.instruments.keysight.keysight34465a import MeasurementFunction
 
         dmm = Keysight34465A("USB0::0x2A8D::0x0101::SERIAL::INSTR", timeout=60000)
         try:
-            dmm.configure("DCV", range_=10.0, nplc=1.0)
+            dmm.configure(MeasurementFunction.DCV, range_=10.0, nplc=1.0)
             reading = dmm.measure()
 
-            dmm.configure("DCV", nplc=0.02, autozero_enabled=False)
+            dmm.configure(MeasurementFunction.DCV, nplc=0.02, autozero_enabled=False)
             readings = dmm.acquire(100)
 
-            dmm.configure("DCV")
+            dmm.configure(MeasurementFunction.DCV)
             dmm.arm(sample_count=10, trigger_count=1, trigger_delay=0.0)
             dmm.trigger()
             triggered_readings = dmm.fetch()
@@ -178,8 +160,7 @@ class Keysight34465A(SCPIMixin, Instrument):
 
     .. rubric:: Functions and ranges
 
-    Use :meth:`configure` with one of ``DCV``, ``DCI``, ``RES``, ``FRES``, ``FREQ``,
-    ``PER``, ``CONT``, or ``DIOD``.
+    Use :meth:`configure` with a member of :class:`MeasurementFunction`.
     The optional ``range_`` selects a fixed range or ``"AUTO"`` where supported.
     For frequency and period, it selects the AC input-voltage range in volts.
     The ``frequency_input_voltage_range`` and ``frequency_input_voltage_autorange_enabled``
@@ -187,7 +168,7 @@ class Keysight34465A(SCPIMixin, Instrument):
 
     The ``voltage_range``, ``current_range``, and ``resistance_range`` properties select
     fixed ranges. The corresponding ``*_autorange_enabled`` properties control autoranging.
-    Use ``configure("DCI", range_=10.0)`` to select the 10 A range.
+    Use ``configure(MeasurementFunction.DCI, range_=10.0)`` to select the 10 A range.
     The ``current_range`` property covers the 3 A terminals.
     Continuity and diode use fixed ranges. Continuity readings give resistance values,
     which callers can compare with their own pass threshold.
@@ -221,8 +202,6 @@ class Keysight34465A(SCPIMixin, Instrument):
     Close the connection with ``dmm.adapter.close()``, as in the example.
     """
 
-    FUNCTIONS = {function.name: function.value for function in _MeasurementFunction}
-
     def __init__(
         self,
         adapter: AdapterType,
@@ -236,18 +215,18 @@ class Keysight34465A(SCPIMixin, Instrument):
         "VOLT:DC:RANG?",
         "VOLT:DC:RANG %s",
         "Control the fixed DC voltage range in Volts.",
-        validator=_validate_discrete_number,
+        validator=strict_discrete_set,
         values=_DC_VOLTAGE_RANGES,
         cast=float,
         set_process=_format_scpi_number,
         check_set_errors=True,
     )
 
-    voltage_autorange_enabled = Instrument.control(
+    voltage_autorange_enabled: InstrumentProperty[bool] = Instrument.control(
         "VOLT:DC:RANG:AUTO?",
         "VOLT:DC:RANG:AUTO %d",
         "Control autoranging for DC voltage measurements.",
-        validator=_validate_bool,
+        validator=strict_discrete_set,
         values=_BOOL_VALUES,
         map_values=True,
         check_set_errors=True,
@@ -257,18 +236,18 @@ class Keysight34465A(SCPIMixin, Instrument):
         "CURR:DC:RANG?",
         "CURR:DC:RANG %s",
         "Control the fixed DC current range on the 3 A terminals, in Amps.",
-        validator=_validate_discrete_number,
+        validator=strict_discrete_set,
         values=_CURRENT_SENSE_RANGES,
         cast=float,
         set_process=_format_scpi_number,
         check_set_errors=True,
     )
 
-    current_autorange_enabled = Instrument.control(
+    current_autorange_enabled: InstrumentProperty[bool] = Instrument.control(
         "CURR:DC:RANG:AUTO?",
         "CURR:DC:RANG:AUTO %d",
         "Control autoranging for DC current measurements.",
-        validator=_validate_bool,
+        validator=strict_discrete_set,
         values=_BOOL_VALUES,
         map_values=True,
         check_set_errors=True,
@@ -278,18 +257,18 @@ class Keysight34465A(SCPIMixin, Instrument):
         "RES:RANG?",
         "RES:RANG %s",
         "Control the fixed 2-wire and 4-wire resistance range, in Ohms.",
-        validator=_validate_discrete_number,
+        validator=strict_discrete_set,
         values=_RESISTANCE_RANGES,
         cast=float,
         set_process=_format_scpi_number,
         check_set_errors=True,
     )
 
-    resistance_autorange_enabled = Instrument.control(
+    resistance_autorange_enabled: InstrumentProperty[bool] = Instrument.control(
         "RES:RANG:AUTO?",
         "RES:RANG:AUTO %d",
         "Control autoranging for 2-wire and 4-wire resistance measurements.",
-        validator=_validate_bool,
+        validator=strict_discrete_set,
         values=_BOOL_VALUES,
         map_values=True,
         check_set_errors=True,
@@ -299,18 +278,18 @@ class Keysight34465A(SCPIMixin, Instrument):
         "FREQ:VOLT:RANG?",
         "FREQ:VOLT:RANG %s",
         "Control the fixed input-voltage range for frequency and period measurements, in Volts.",
-        validator=_validate_discrete_number,
+        validator=strict_discrete_set,
         values=_DC_VOLTAGE_RANGES,
         cast=float,
         set_process=_format_scpi_number,
         check_set_errors=True,
     )
 
-    frequency_input_voltage_autorange_enabled = Instrument.control(
+    frequency_input_voltage_autorange_enabled: InstrumentProperty[bool] = Instrument.control(
         "FREQ:VOLT:RANG:AUTO?",
         "FREQ:VOLT:RANG:AUTO %d",
         "Control input-voltage autoranging for frequency and period measurements.",
-        validator=_validate_bool,
+        validator=strict_discrete_set,
         values=_BOOL_VALUES,
         map_values=True,
         check_set_errors=True,
@@ -320,7 +299,7 @@ class Keysight34465A(SCPIMixin, Instrument):
         "VOLT:DC:NPLC?",
         "VOLT:DC:NPLC %s",
         "Control DC voltage integration time in power line cycles (base values).",
-        validator=_validate_discrete_number,
+        validator=strict_discrete_set,
         values=_BASE_NPLC_VALUES,
         cast=float,
         set_process=_format_scpi_number,
@@ -331,7 +310,7 @@ class Keysight34465A(SCPIMixin, Instrument):
         "CURR:DC:NPLC?",
         "CURR:DC:NPLC %s",
         "Control DC current integration time in power line cycles (base values).",
-        validator=_validate_discrete_number,
+        validator=strict_discrete_set,
         values=_BASE_NPLC_VALUES,
         cast=float,
         set_process=_format_scpi_number,
@@ -343,48 +322,48 @@ class Keysight34465A(SCPIMixin, Instrument):
         "RES:NPLC %s",
         "Control 2-wire and 4-wire resistance integration time in power line cycles "
         "(base values).",
-        validator=_validate_discrete_number,
+        validator=strict_discrete_set,
         values=_BASE_NPLC_VALUES,
         cast=float,
         set_process=_format_scpi_number,
         check_set_errors=True,
     )
 
-    voltage_autozero_enabled = Instrument.control(
+    voltage_autozero_enabled: InstrumentProperty[bool] = Instrument.control(
         "VOLT:DC:ZERO:AUTO?",
         "VOLT:DC:ZERO:AUTO %d",
         "Control autozero for DC voltage measurements.",
-        validator=_validate_bool,
+        validator=strict_discrete_set,
         values=_BOOL_VALUES,
         map_values=True,
         check_set_errors=True,
     )
 
-    current_autozero_enabled = Instrument.control(
+    current_autozero_enabled: InstrumentProperty[bool] = Instrument.control(
         "CURR:DC:ZERO:AUTO?",
         "CURR:DC:ZERO:AUTO %d",
         "Control autozero for DC current measurements.",
-        validator=_validate_bool,
+        validator=strict_discrete_set,
         values=_BOOL_VALUES,
         map_values=True,
         check_set_errors=True,
     )
 
-    resistance_autozero_enabled = Instrument.control(
+    resistance_autozero_enabled: InstrumentProperty[bool] = Instrument.control(
         "RES:ZERO:AUTO?",
         "RES:ZERO:AUTO %d",
         "Control the documented 2-wire resistance autozero setting.",
-        validator=_validate_bool,
+        validator=strict_discrete_set,
         values=_BOOL_VALUES,
         map_values=True,
         check_set_errors=True,
     )
 
-    display_enabled = Instrument.control(
+    display_enabled: InstrumentProperty[bool] = Instrument.control(
         "DISP:STAT?",
         "DISP:STAT %d",
         "Control whether the front-panel display is enabled.",
-        validator=_validate_bool,
+        validator=strict_discrete_set,
         values=_BOOL_VALUES,
         map_values=True,
         check_set_errors=True,
@@ -425,91 +404,74 @@ class Keysight34465A(SCPIMixin, Instrument):
 
     trigger_delay = Instrument.control(
         "TRIG:DEL?",
-        "TRIG:DEL %s",
-        "Control the trigger delay in seconds (finite from 0 to approximately 3600).",
-        validator=_validate_delay,
-        values=(0.0, 3600.0),
+        "TRIG:DEL %.12g",
+        """Control the trigger delay in seconds (float strictly from 0 to 3600).""",
+        validator=strict_range,
+        values=_DELAY_LIMITS,
         cast=float,
         check_set_errors=True,
     )
 
     def configure(
         self,
-        function: str,
+        function: MeasurementFunction,
         range_: float | Literal["AUTO"] | None = None,
         nplc: float | None = None,
         autozero_enabled: bool | None = None,
     ) -> None:
         """Configure a supported measurement function and its optional range and timing.
 
-        :param function: One of ``DCV``, ``DCI``, ``RES``, ``FRES``, ``FREQ``, ``PER``,
-            ``CONT``, or ``DIOD``.
+        :param function: Measurement mode from :class:`MeasurementFunction`.
         :param range_: A documented fixed range or ``"AUTO"``. For frequency and period,
             this is the input-voltage range.
         :param nplc: Integration time for DC voltage, DC current, or resistance functions.
             Values 0.001, 0.002, and 0.006 require the optional DIG option.
         :param autozero_enabled: Set autozero for DC voltage, DC current, or resistance.
             The RES command does not change 4-wire resistance autozero behavior.
-        :raises ValueError: If any argument is unsupported or invalid for the function.
+        :raises ValueError: If an argument is invalid or the required DIG option is absent.
         :raises RuntimeError: If the instrument reports an SCPI command error.
         """
-        selected_function = _normalize_function(function)
-        selected_range = None
+        function = MeasurementFunction(function)
+        commands = [f"CONF:{function}"]
         if range_ is not None:
-            selected_range = _validate_config_range(selected_function, range_)
+            selected_range = _validate_config_range(function, range_)
+            if function in (MeasurementFunction.FREQ, MeasurementFunction.PER):
+                if isinstance(selected_range, str):
+                    commands.append("FREQ:VOLT:RANG:AUTO ON")
+                else:
+                    commands.append(f"FREQ:VOLT:RANG {_format_scpi_number(selected_range)}")
+            elif isinstance(selected_range, str):
+                commands[0] += f" {selected_range}"
+            else:
+                commands[0] += f" {_format_scpi_number(selected_range)}"
 
-        supports_nplc_and_autozero = selected_function in (
-            _MeasurementFunction.DCV,
-            _MeasurementFunction.DCI,
-            _MeasurementFunction.RES,
-            _MeasurementFunction.FRES,
+        supports_nplc_and_autozero = function in (
+            MeasurementFunction.DCV,
+            MeasurementFunction.DCI,
+            MeasurementFunction.RES,
+            MeasurementFunction.FRES,
         )
         if nplc is not None:
             if not supports_nplc_and_autozero:
-                raise ValueError(f"Function {selected_function.name} does not support NPLC")
-            nplc = _validate_discrete_number(nplc, (*_BASE_NPLC_VALUES, *_DIG_NPLC_VALUES))
+                raise ValueError(f"Function {function.name} does not support NPLC")
+            nplc = strict_discrete_set(nplc, (*_BASE_NPLC_VALUES, *_DIG_NPLC_VALUES))
+            commands.append(f"{function}:NPLC {_format_scpi_number(nplc)}")
 
         if autozero_enabled is not None:
             if not supports_nplc_and_autozero:
-                raise ValueError(
-                    f"Function {selected_function.name} does not support autozero control"
-                )
-            autozero_enabled = _validate_bool(autozero_enabled, _BOOL_VALUES)
+                raise ValueError(f"Function {function.name} does not support autozero control")
+            enabled = strict_discrete_set(autozero_enabled, _BOOL_VALUES)
+            autozero_function = (
+                MeasurementFunction.RES if function is MeasurementFunction.FRES else function
+            )
+            commands.append(f"{autozero_function}:ZERO:AUTO {_BOOL_VALUES[enabled]}")
 
         if nplc in _DIG_NPLC_VALUES:
             self._require_option("DIG", "NPLC values 0.001, 0.002, and 0.006")
 
         self._expected_readings = None
-        command = f"CONF:{self.FUNCTIONS[selected_function.name]}"
-        frequency_or_period = selected_function in (
-            _MeasurementFunction.FREQ,
-            _MeasurementFunction.PER,
-        )
-        if selected_range is not None and not frequency_or_period:
-            if isinstance(selected_range, str):
-                command += f" {selected_range}"
-            else:
-                command += f" {_format_scpi_number(selected_range)}"
-        self._write_checked(command)
-
-        if selected_range is not None and frequency_or_period:
-            if isinstance(selected_range, str):
-                self._write_checked("FREQ:VOLT:RANG:AUTO ON")
-            else:
-                self._write_checked(
-                    f"FREQ:VOLT:RANG {_format_scpi_number(selected_range)}"
-                )
-
-        if nplc is not None:
-            self._write_checked(f"{selected_function}:NPLC {_format_scpi_number(nplc)}")
-
-        if autozero_enabled is not None:
-            autozero_function = (
-                _MeasurementFunction.RES
-                if selected_function is _MeasurementFunction.FRES
-                else selected_function
-            )
-            self._write_checked(f"{autozero_function}:ZERO:AUTO {int(autozero_enabled)}")
+        for command in commands:
+            self._write_checked(command)
 
     def set_trigger_source(self, source: str) -> None:
         """Set a trigger source, checking DIG before selecting the optional INT source.
@@ -518,8 +480,6 @@ class Keysight34465A(SCPIMixin, Instrument):
         :raises ValueError: If the source is invalid or ``INT`` is selected without DIG.
         :raises RuntimeError: If the instrument reports an SCPI command error.
         """
-        if not isinstance(source, str):
-            raise TypeError("Trigger source must be IMM, EXT, BUS, or INT")
         normalized = strict_discrete_case_insensitive_set(source, _ALL_TRIGGER_SOURCES)
         if normalized == "INT":
             self._require_option("DIG", "The INT trigger source")
@@ -567,19 +527,16 @@ class Keysight34465A(SCPIMixin, Instrument):
 
         :param sample_count: Hardware samples per trigger, from 1 to 1e9.
         :param trigger_count: Finite hardware triggers, from 1 to 1e9.
-        :param trigger_delay: Optional trigger delay in seconds from 0 to approximately 3600.
+        :param trigger_delay: Optional trigger delay in seconds from 0 to 3600.
             If omitted, automatic trigger delay is restored.
+        :raises TypeError: If a count is not an integer or the delay is not numeric.
         :raises ValueError: If a count or delay is invalid or the total exceeds reading
             memory (50,000 readings without MEM or 2,000,000 with MEM).
         :raises RuntimeError: If the instrument reports an SCPI command error.
         """
         sample_count = _validate_count(sample_count, (1, _MAX_HARDWARE_COUNT))
         trigger_count = _validate_count(trigger_count, (1, _MAX_HARDWARE_COUNT))
-        delay = (
-            None
-            if trigger_delay is None
-            else _validate_delay(trigger_delay, (0.0, 3600.0))
-        )
+        delay = None if trigger_delay is None else float(strict_range(trigger_delay, _DELAY_LIMITS))
         total = sample_count * trigger_count
         if total > _MEM_CAPACITY:
             raise ValueError(f"Requested {total} readings exceed memory capacity ({_MEM_CAPACITY})")
@@ -608,9 +565,10 @@ class Keysight34465A(SCPIMixin, Instrument):
         This method resets the source and counts before every measurement so a prior group or
         BUS acquisition cannot leak its sample count or trigger source into the one-shot read.
 
-        :param trigger_delay: Optional trigger delay in seconds from 0 to approximately 3600.
+        :param trigger_delay: Optional trigger delay in seconds from 0 to 3600.
             If omitted, automatic trigger delay is restored.
         :raises ConnectionError: If the reply is empty, malformed, or has an unexpected length.
+        :raises TypeError: If the delay is not numeric.
         :raises ValueError: If the trigger delay is invalid.
         :raises RuntimeError: If the instrument reports an SCPI command error.
         """
@@ -621,14 +579,15 @@ class Keysight34465A(SCPIMixin, Instrument):
         """Take a finite immediate-trigger group and return readings in acquisition order.
 
         :param sample_count: Explicit positive sample count, at most 50,000 readings.
-        :param trigger_delay: Optional trigger delay in seconds from 0 to approximately 3600.
+        :param trigger_delay: Optional trigger delay in seconds from 0 to 3600.
             If omitted, automatic trigger delay is restored.
         :raises ConnectionError: If the reply is empty, malformed, or has an unexpected length.
+        :raises TypeError: If a count is not an integer or the delay is not numeric.
         :raises ValueError: If the count or delay is invalid.
         :raises RuntimeError: If the instrument reports an SCPI command error.
         """
         sample_count = _validate_count(sample_count, (1, _STANDARD_CAPACITY))
-        delay = None if trigger_delay is None else _validate_delay(trigger_delay, (0.0, 3600.0))
+        delay = None if trigger_delay is None else float(strict_range(trigger_delay, _DELAY_LIMITS))
         self._start_acquisition("IMM", sample_count, 1, delay)
         return self._fetch_readings(sample_count)
 
