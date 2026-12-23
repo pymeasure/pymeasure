@@ -141,14 +141,14 @@ def test_wrong_model_raises(cls, other):
 )
 def test_reply_formats(reply):
     with expected_protocol(ThorlabsMC2000, [*init(ThorlabsMC2000), ("freq?", reply)]) as inst:
-        assert inst.frequency == 100
+        assert inst.frequency_setpoint == 100
 
 
 @pytest.mark.parametrize(
     "name, command, value, raw",
     (
         ("enabled", "enable", True, 1),
-        ("frequency", "freq", 250, 250),
+        ("frequency_setpoint", "freq", 250, 250),
         ("phase", "phase", 90, 90),
         ("harmonic_multiplier", "nharmonic", 3, 3),
         ("harmonic_divider", "dharmonic", 2, 2),
@@ -173,7 +173,7 @@ def test_refused_command_raises(cls):
         ) as inst,
         pytest.raises(ValueError, match="CMD_NOT_DEFINED"),
     ):
-        inst.frequency = 250
+        inst.frequency_setpoint = 250
 
 
 @pytest.mark.parametrize("cls, index", [(ThorlabsMC2000, 4), (ThorlabsMC2000B, 3)])
@@ -182,9 +182,9 @@ def test_blade_adjusts_frequency_range(cls, index):
         cls, [*init(cls), put("blade", index), get("blade", index), put("freq", 3000)]
     ) as inst:
         inst.blade = "MC1F30"
-        inst.frequency = 3000
+        inst.frequency_setpoint = 3000
         with pytest.raises(ValueError):
-            inst.frequency = 59
+            inst.frequency_setpoint = 59
 
 
 def test_blade_not_changed_raises(cls):

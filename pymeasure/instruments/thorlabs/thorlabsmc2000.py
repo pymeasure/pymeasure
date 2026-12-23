@@ -22,8 +22,6 @@
 # THE SOFTWARE.
 #
 
-from __future__ import annotations
-
 import logging
 import re
 from dataclasses import dataclass
@@ -61,8 +59,8 @@ class ThorlabsMC2000Base(Instrument):
     They are updated whenever :attr:`blade` is read or set, so read it after changing the blade
     on the front panel.
 
-    While the chopper is running, only :attr:`frequency`, :attr:`phase` and, for the MC2000, the
-    harmonics can be changed.
+    While the chopper is running, only :attr:`frequency_setpoint`, :attr:`phase` and, for the
+    MC2000, the harmonics can be changed.
 
     :param adapter: A string or integer resource name, or an adapter.
     :param str name: The name of the chopper.
@@ -138,7 +136,7 @@ class ThorlabsMC2000Base(Instrument):
         check_set_errors=True,
     )
 
-    frequency = Instrument.control(
+    frequency_setpoint = Instrument.control(
         "freq?",
         "freq=%g",
         """Control the setpoint of the internal reference frequency in Hz
@@ -238,7 +236,7 @@ class ThorlabsMC2000Base(Instrument):
     def blade(self) -> str:
         """Control the blade type (str, strictly in :attr:`BLADES`).
 
-        Changing the blade does not change the :attr:`frequency`,
+        Changing the blade does not change the :attr:`frequency_setpoint`,
         which may then be outside the range of the new blade.
         """
         index = self._blade_index
@@ -247,7 +245,7 @@ class ThorlabsMC2000Base(Instrument):
                 break
         else:
             raise ValueError(f"Unknown blade index {index}.")
-        self.frequency_values = blade.frequency_range
+        self.frequency_setpoint_values = blade.frequency_range
         self.reference_input_values = {n: i for i, n in enumerate(blade.reference_inputs)}
         self.reference_output_values = {n: i for i, n in enumerate(blade.reference_outputs)}
         return name
