@@ -291,8 +291,12 @@ def test_timebase_href_position():
     ) as inst:
         inst.timebase_href_position = 100
         assert inst.timebase_href_position == 100
-        inst.timebase_href_position = 999
-        inst.timebase_href_position = -999
+        inst.timebase_href_position = 500
+        inst.timebase_href_position = -500
+        with pytest.raises(ValueError):
+            inst.timebase_href_position = 999
+        with pytest.raises(ValueError):
+            inst.timebase_href_position = -999
 
 
 def test_timebase_configs():

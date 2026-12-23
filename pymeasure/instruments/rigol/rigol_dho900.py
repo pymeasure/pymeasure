@@ -24,13 +24,15 @@
 import logging
 import socket
 import time
+from typing import Literal
 
 from pyvisa.errors import VisaIOError
 
 from pymeasure.instruments import Channel, Instrument
+from pymeasure.instruments.common_base import cast_or_str
 from pymeasure.instruments.instrument import AdapterType
 from pymeasure.instruments.rigol.rigol_dho_base import DHOBase, DHOBaseChannel
-from pymeasure.instruments.validators import strict_discrete_set, strict_range, truncated_range
+from pymeasure.instruments.validators import strict_discrete_set, strict_range
 
 log = logging.getLogger(__name__)
 log.addHandler(logging.NullHandler())
@@ -79,36 +81,36 @@ class DHO900Channel(DHOBaseChannel):
 
     def setup(
         self,
-        bandwidth_limit=None,
-        coupling=None,
-        display_enabled=None,
-        invert=None,
-        offset=None,
-        scale=None,
-        probe=None,
-        label_enabled=None,
-        label=None,
-        units=None,
-        vernier=None,
-        position=None,
-    ):
+        bandwidth_limit: Literal["OFF", "20M"] | None = None,
+        coupling: Literal["AC", "DC", "GND"] | None = None,
+        display_enabled: bool | None = None,
+        invert: bool | None = None,
+        offset: float | None = None,
+        scale: float | None = None,
+        probe: float | None = None,
+        label_enabled: bool | None = None,
+        label: str | None = None,
+        units: Literal["VOLT", "WATT", "AMP", "UNKN"] | None = None,
+        vernier: bool | None = None,
+        position: float | None = None,
+    ) -> None:
         """Configure multiple channel parameters at once.
 
         Unspecified settings are not modified. Modifying values such as probe attenuation may
         affect offset and scale.
 
-        :param str bandwidth_limit: Bandwidth limit (``"OFF"`` or ``"20M"``).
-        :param str coupling: Input coupling (``"AC"``, ``"DC"``, or ``"GND"``).
-        :param bool display_enabled: Enable or disable channel display.
-        :param bool invert: Enable or disable input signal inversion.
-        :param float offset: Vertical offset at center of screen in Volts.
-        :param float scale: Vertical scale in V/div.
-        :param float probe: Probe attenuation ratio (0.001 to 50000).
-        :param bool label_enabled: Enable or disable channel label display.
-        :param str label: Channel label string (max 10 characters).
-        :param str units: Vertical axis unit (``"VOLT"``, ``"WATT"``, ``"AMP"``, or ``"UNKN"``).
-        :param bool vernier: Enable or disable fine adjustment of vertical scale.
-        :param float position: Bias voltage of the channel.
+        :param bandwidth_limit: Bandwidth limit (``"OFF"`` or ``"20M"``).
+        :param coupling: Input coupling (``"AC"``, ``"DC"``, or ``"GND"``).
+        :param display_enabled: Enable or disable channel display.
+        :param invert: Enable or disable input signal inversion.
+        :param offset: Vertical offset at center of screen in Volts.
+        :param scale: Vertical scale in V/div.
+        :param probe: Probe attenuation ratio (0.001 to 50000).
+        :param label_enabled: Enable or disable channel label display.
+        :param label: Channel label string (max 10 characters).
+        :param units: Vertical axis unit (``"VOLT"``, ``"WATT"``, ``"AMP"``, or ``"UNKN"``).
+        :param vernier: Enable or disable fine adjustment of vertical scale.
+        :param position: Bias voltage of the channel.
         """
         if bandwidth_limit is not None:
             self.bandwidth_limit = bandwidth_limit
@@ -343,23 +345,88 @@ class DHO900AFGChannel(Channel):
 
 
 class RigolDHO900(DHOBase):
-    """Represents the Rigol DHO900 Series Oscilloscope interface.
+    """Represents the Rigol DHO900 Series 12-bit digital oscilloscope interface.
 
-    DHO914(S) has 125 MHz bandwidth, while DHO924(S) has 250 MHz bandwidth. "S" represents
-    the built-in 25 MHz arbitrary function generator (AFG) and Bode plot support.
+    Covers :class:`RigolDHO914`, :class:`RigolDHO924`, :class:`RigolDHO914S`, and
+    :class:`RigolDHO924S`. DHO914(S) has 125 MHz bandwidth, while DHO924(S) has
+    250 MHz bandwidth. The ``S`` variants include a built-in 25 MHz arbitrary
+    function generator (AFG) exposed via :class:`DHO900AFGChannel` and Bode plot
+    support.
+
+    .. note::
+
+        Logic Analyzer functionality (digital channels ``D0``--``D15``) is
+        currently not implemented in this driver.
 
     Refer to the Rigol DHO800/DHO900 Programming Guide for further details.
 
     :param adapter: Adapter instance to communicate with the instrument.
     :param str name: Name of the instrument.
 
+    .. rubric:: Quick start
+
+    The oscilloscope can be connected over USB-TMC or raw TCP/IP socket (port
+    5555). Replace the serial number or IP address with the one for your
+    instrument:
+
     .. code-block:: python
 
-        scope = RigolDHO924S(resource)
-        scope.autoset()
-        t, v = scope.get_waveform(channel=1)
-        scope.shutdown()
+        from pymeasure.instruments.rigol import RigolDHO924S
 
+        # USB-TMC connection
+        resource = "USB0::6833::1100::DHO9S262302180::0::INSTR"
+        # Or raw TCP/IP socket connection (port 5555)
+        # resource = "TCPIP::192.168.1.24::5555::SOCKET"
+
+        with RigolDHO924S(resource) as scope:
+            # Configure analog channel 1
+            scope.ch_1.display_enabled = True
+            scope.ch_1.coupling = "DC"
+            scope.ch_1.probe = 10
+            scope.ch_1.scale = 0.5  # V/div
+
+            # Auto-configure and acquire a waveform
+            scope.autoset()
+            time_axis, voltage = scope.get_waveform(channel=1)
+
+    .. rubric:: Memory depth and waveform acquisition
+
+    Use :attr:`acquisition_memory_depth` to configure the number of waveform
+    points stored per trigger (``"AUTO"`` or discrete values up to 50 Mpts with
+    1 channel, 25 Mpts with 2 channels, or 10 Mpts with 3--4 channels). Setting
+    ``"AUTO"`` lets the oscilloscope choose the depth automatically based on the
+    active channels and sample rate.
+
+    By default, :meth:`~pymeasure.instruments.rigol.DHOBase.get_waveform` uses
+    ``mode="NORM"`` and returns 1,000 screen points even while running. To read
+    the full internal memory capture, call
+    :meth:`~pymeasure.instruments.rigol.DHOBase.stop` first and pass
+    ``mode="MAX"`` or ``mode="RAW"``:
+
+    .. code-block:: python
+
+        scope.run()
+        t, v = scope.get_waveform(channel=1)  # NORM mode: 1,000 screen points
+
+        scope.acquisition_memory_depth = "AUTO"  # e.g. 625.00 kpts shown on screen
+        scope.stop()
+        t, v = scope.get_waveform(channel=1, mode="MAX")  # 625,000 memory points
+
+    Supported ``mode`` values for
+    :meth:`~pymeasure.instruments.rigol.DHOBase.get_waveform`:
+
+    - ``"NORM"``: Reads the 1,000 waveform points currently displayed on screen
+      (works in both Run and Stop states).
+    - ``"MAX"``: Reads the full waveform stored in internal memory when stopped
+      (on the instrument itself, ``MAX`` falls back to screen data while
+      running).
+    - ``"RAW"``: Reads the full waveform directly from internal memory (only
+      valid in the Stop state).
+
+    Because :meth:`~pymeasure.instruments.rigol.DHOBase.get_waveform` requires
+    the oscilloscope to be stopped before reading in either ``"MAX"`` or
+    ``"RAW"`` mode, both modes return the same full-memory waveform data in this
+    driver.
     """
 
     BANDWIDTH: float = 125e6
@@ -413,7 +480,7 @@ class RigolDHO900(DHOBase):
             50_000_000,
         ],
         set_process=lambda v: v if isinstance(v, str) else int(v),
-        get_process=int,
+        cast=cast_or_str(lambda v: int(float(v))),
     )
 
     # ================================================================== #
@@ -444,8 +511,8 @@ class RigolDHO900(DHOBase):
     timebase_href_position = Instrument.control(
         ":TIM:HREF:POS?",
         ":TIM:HREF:POS %d",
-        """Control user-defined horizontal reference position (int truncated from -500 to 500).""",
-        validator=truncated_range,
+        """Control user-defined horizontal reference position (int strictly from -500 to 500).""",
+        validator=strict_range,
         values=[-500, 500],
         cast=int,
     )

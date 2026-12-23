@@ -184,19 +184,11 @@ class DHOBase(SCPIMixin, Instrument):
     ch_3 = Instrument.ChannelCreator(DHOBaseChannel, 3)
     ch_4 = Instrument.ChannelCreator(DHOBaseChannel, 4)
 
-    def __init__(
-        self,
-        adapter: AdapterType,
-        name: str = "Rigol DHO",
-        read_termination: str = "\n",
-        write_termination: str = "\n",
-        **kwargs,
-    ):
+    def __init__(self, adapter: AdapterType, name: str = "Rigol DHO", **kwargs):
         super().__init__(
             adapter,
             name,
-            read_termination=read_termination,
-            write_termination=write_termination,
+            tcpip={"read_termination": "\n", "write_termination": "\n"},
             **kwargs,
         )
 
@@ -276,7 +268,7 @@ class DHOBase(SCPIMixin, Instrument):
             200_000_000,
         ],
         set_process=lambda v: v if isinstance(v, str) else int(v),
-        get_process=int,
+        cast=cast_or_str(lambda v: int(float(v))),
     )
 
     sample_rate = Instrument.measurement(

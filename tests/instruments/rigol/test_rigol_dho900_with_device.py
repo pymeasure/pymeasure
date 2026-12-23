@@ -31,16 +31,6 @@ Run against a connected instrument::
     pytest tests/instruments/rigol/test_rigol_dho900_with_device.py \
         --device-address "TCPIP0::192.168.1.100::5555::SOCKET"
 
-To record real hardware communication and generate protocol tests using
-:class:`pymeasure.generator.Generator`, set ``PYMEASURE_GENERATE_PROTOCOL=1``::
-
-    PYMEASURE_GENERATE_PROTOCOL=1 pytest \
-        tests/instruments/rigol/test_rigol_dho900_with_device.py \
-        --device-address "TCPIP0::192.168.1.100::5555::SOCKET"
-
-The generated protocol test file will be saved next to this file as
-``test_rigol_dho900_generated.py`` for review.
-
 Optionally connect a 10x CH1 probe to the front-panel 1 kHz / 3 Vpp
 calibration output to run the calibration signal and waveform tests (the
 fixture sets ``ch_1.probe = 10``). Those tests are skipped automatically if
@@ -52,83 +42,65 @@ skipped automatically if no AFG signal is detected on CH2.
 """
 
 import math
-import os
 import time
-from pathlib import Path
 
 import numpy as np
 import pytest
 
-from pymeasure.generator import Generator
 from pymeasure.instruments.rigol import RigolDHO924S
-
-_GENERATING_PROTOCOL = os.environ.get("PYMEASURE_GENERATE_PROTOCOL") == "1"
 
 
 @pytest.fixture(scope="module")
 def scope(connected_device_address):
     """Connect to a real Rigol DHO924S; skip if --device-address is not given."""
-    if _GENERATING_PROTOCOL:
-        gen = Generator()
-        instr = gen.instantiate(
-            RigolDHO924S,
-            connected_device_address,
-            "rigol",
-            adapter_kwargs={"timeout": 5000, "read_termination": "\n"},
-        )
-        gen.test_method("reset")
-        yield instr
-        output = Path(__file__).with_name("test_rigol_dho900_generated.py")
-        gen.write_file(str(output))
-    else:
-        instr = RigolDHO924S(connected_device_address)
-        instr.reset()
-        instr.check_errors()  # Drain any pre-existing errors before tests run.
+    instr = RigolDHO924S(connected_device_address)
+    instr.reset()
+    instr.check_errors()  # Drain any pre-existing errors before tests run.
 
-        orig_write = instr.write
-        orig_read = instr.read
-        checking = False
-        last_query = None
+    orig_write = instr.write
+    orig_read = instr.read
+    checking = False
+    last_query = None
 
-        def _assert_no_errors(command):
-            nonlocal checking
-            checking = True
-            try:
-                errs = instr.check_errors()
-                if errs:
-                    raise AssertionError(f"Command {command!r} caused device errors: {errs}")
-            finally:
-                checking = False
+    def _assert_no_errors(command):
+        nonlocal checking
+        checking = True
+        try:
+            errs = instr.check_errors()
+            if errs:
+                raise AssertionError(f"Command {command!r} caused device errors: {errs}")
+        finally:
+            checking = False
 
-        def checked_write(command, **kwargs):
-            nonlocal last_query
-            if not checking and last_query is not None:
-                # A previous binary query (read via read_bytes) finished; check its errors
-                # before issuing the next command.
-                pending = last_query
-                last_query = None
-                _assert_no_errors(pending)
-            orig_write(command, **kwargs)
-            if checking:
-                return
-            header = command.strip().split()[0] if command.strip() else ""
-            if header.endswith("?"):
-                last_query = command
-            else:
-                _assert_no_errors(command)
+    def checked_write(command, **kwargs):
+        nonlocal last_query
+        if not checking and last_query is not None:
+            # A previous binary query (read via read_bytes) finished; check its errors
+            # before issuing the next command.
+            pending = last_query
+            last_query = None
+            _assert_no_errors(pending)
+        orig_write(command, **kwargs)
+        if checking:
+            return
+        header = command.strip().split()[0] if command.strip() else ""
+        if header.endswith("?"):
+            last_query = command
+        else:
+            _assert_no_errors(command)
 
-        def checked_read(**kwargs):
-            nonlocal last_query
-            result = orig_read(**kwargs)
-            if not checking and last_query is not None:
-                cmd = last_query
-                last_query = None
-                _assert_no_errors(cmd)
-            return result
+    def checked_read(**kwargs):
+        nonlocal last_query
+        result = orig_read(**kwargs)
+        if not checking and last_query is not None:
+            cmd = last_query
+            last_query = None
+            _assert_no_errors(cmd)
+        return result
 
-        instr.write = checked_write
-        instr.read = checked_read
-        yield instr
+    instr.write = checked_write
+    instr.read = checked_read
+    yield instr
 
 
 # ================================================================== #
@@ -262,10 +234,6 @@ def test_measurement_extensions(scope):
 # ================================================================== #
 
 
-@pytest.mark.skipif(
-    _GENERATING_PROTOCOL,
-    reason="Binary screen capture is covered by dedicated protocol tests in test_rigol_dho900.py",
-)
 def test_capture_screen(scope, tmp_path):
     fn = tmp_path / "dho900_screen.png"
     try:
@@ -374,13 +342,8 @@ def _measure_valid(scope, item, channel, retries=5, delay=0.2):
 def cal_signal_scope(scope):
     """Ensure CH1 sees the front-panel 1 kHz / 3 Vpp calibration square wave.
 
-    Skips dependent tests automatically if no calibration signal is detected
-    or when recording protocol tests (waveform/NaN replay is covered by
-    dedicated unit tests).
+    Skips dependent tests automatically if no calibration signal is detected.
     """
-    if _GENERATING_PROTOCOL:
-        pytest.skip("Calibration signal tests are excluded from protocol generation")
-
     original_probe = scope.ch_1.probe
     scope.ch_1.probe = 10
     scope.ch_1.display_enabled = True
@@ -442,12 +405,8 @@ def test_calibration_signal_waveform(cal_signal_scope):
 def afg_loopback_scope(scope):
     """Verify the built-in AFG output is connected to CH2 via a 10x probe.
 
-    Skips dependent tests automatically if no 1 kHz AFG signal is detected on CH2
-    or when recording protocol tests.
+    Skips dependent tests automatically if no 1 kHz AFG signal is detected on CH2.
     """
-    if _GENERATING_PROTOCOL:
-        pytest.skip("AFG loopback tests are excluded from protocol generation")
-
     orig_probe = scope.ch_2.probe
     orig_disp = scope.ch_2.display_enabled
     orig_trig_src = scope.trigger_source
@@ -592,13 +551,26 @@ def _measure_period_spread(scope, channel):
         t, v = scope.get_waveform(channel=channel, mode="NORM", fmt="BYTE")
     finally:
         scope.run()
-    mid = 0.5 * (float(v.max()) + float(v.min()))
-    crossings = np.where((v[:-1] < mid) & (v[1:] >= mid))[0]
+    v_min, v_max = float(v.min()), float(v.max())
+    mid = 0.5 * (v_max + v_min)
+    hyst = 0.15 * (v_max - v_min)
+    # Use hysteresis to avoid noise-induced double crossings near mid.
+    crossings = []
+    armed = False
+    for i in range(len(v) - 1):
+        if v[i] <= mid - hyst:
+            armed = True
+        elif armed and v[i] < mid <= v[i + 1]:
+            crossings.append(i)
+            armed = False
+        elif armed and v[i] >= mid + hyst:
+            armed = False
     assert len(crossings) >= 4
+    idx = np.array(crossings)
     dt = float(t[1] - t[0])
     # Linearly interpolate sub-sample crossing times.
-    frac = (mid - v[crossings]) / np.maximum(v[crossings + 1] - v[crossings], 1e-12)
-    times = (crossings + frac) * dt
+    frac = (mid - v[idx]) / np.maximum(v[idx + 1] - v[idx], 1e-12)
+    times = (idx + frac) * dt
     periods = np.diff(times)
     return float(periods.max() - periods.min())
 
