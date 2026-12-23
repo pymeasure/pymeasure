@@ -288,7 +288,7 @@ class ThorlabsMC2000B(ThorlabsMC2000Base):
         "MC1F30": Blade(3, (60, 3000)),
         "MC1F60": Blade(4, (120, 6000)),
         "MC1F100": Blade(5, (200, 10000)),
-        "MC1F10HP": Blade(6, (20, 10000), _IN_DUAL, _OUT_DUAL),
+        "MC1F10HP": Blade(6, (20, 1000), _IN_DUAL, _OUT_DUAL),
         "MC1F2P10": Blade(7, (4, 200), _IN_DUAL, _OUT_DUAL),
         "MC1F6P10": Blade(8, (12, 600)),
         "MC1F10A": Blade(9, (20, 1000)),
@@ -305,7 +305,10 @@ class ThorlabsMC2000B(ThorlabsMC2000Base):
 
     output_frequency = Instrument.measurement(
         "refoutfreq?",
-        """Measure the frequency of the reference output in Hz (float).""",
+        """Measure the frequency of the reference output in Hz (float).
+
+        With :attr:`reference_output` set to ``"actual"``, the output follows the sensor on the
+        wheel, so this is the measured frequency of the wheel.""",
     )
 
     on_cycle = Instrument.control(

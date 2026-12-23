@@ -187,6 +187,15 @@ def test_blade_adjusts_frequency_range(cls, index):
             inst.frequency_setpoint = 59
 
 
+def test_mc1f10hp_frequency_range():
+    with expected_protocol(
+        ThorlabsMC2000B, [*init(ThorlabsMC2000B), put("freq", 1000)]
+    ) as inst:
+        inst.frequency_setpoint = 1000
+        with pytest.raises(ValueError):
+            inst.frequency_setpoint = 1001
+
+
 def test_blade_not_changed_raises(cls):
     index = cls.BLADES["MC1F30"].index
     with (
