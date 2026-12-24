@@ -194,15 +194,19 @@ class HP8116A(Instrument):
         :param units: Dictionary containing a mapping of SI-prefixes to the unit strings
             the instrument uses, eg. 'milli' -> 'MZ' for millihertz.
         """
-        if value < 1e-6:
+        # Pick the prefix by magnitude so that negative levels and offsets work
+        magnitude = abs(value)
+        if magnitude == 0:
+            value_str = f'0 {units["no_prefix"]}'
+        elif magnitude < 1e-6:
             value_str = f'{value*1e9:.3g} {units["nano"]}'
-        elif value < 1e-3:
+        elif magnitude < 1e-3:
             value_str = f'{value*1e6:.3g} {units["micro"]}'
-        elif value < 1:
+        elif magnitude < 1:
             value_str = f'{value*1e3:.3g} {units["milli"]}'
-        elif value < 1e3:
+        elif magnitude < 1e3:
             value_str = f'{value:.3g} {units["no_prefix"]}'
-        elif value < 1e6:
+        elif magnitude < 1e6:
             value_str = f'{value*1e-3:.3g} {units["kilo"]}'
         else:
             value_str = f'{value*1e-6:.3g} {units["mega"]}'
