@@ -636,10 +636,10 @@ class SR860(IEEE4882Mixin, Instrument):
     )
     # Strip Chart commands
     horizontal_time_div = Instrument.control(
-        "GSPD?", "GSDP %i",
+        "GSPD?", "GSPD %i",
         f"""Control the horizontal time/div according to the following table:{LIST_HORIZONTAL_TIME_DIV}""",  # noqa: E501
         validator=strict_discrete_set,
-        values=range(16)
+        values=range(17)
     )
 
     def __init__(self, adapter, name="Stanford Research Systems SR860 Lock-in amplifier",

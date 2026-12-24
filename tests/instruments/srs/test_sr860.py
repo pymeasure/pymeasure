@@ -66,3 +66,14 @@ def test_aux_out_small_values(value, command):
         [(command, None)],
     ) as inst:
         inst.aux_out_1 = value
+
+
+@pytest.mark.parametrize("value", (0, 6, 16))
+def test_horizontal_time_div_setter(value):
+    with expected_protocol(SR860, [(f"GSPD {value}", None)]) as inst:
+        inst.horizontal_time_div = value
+
+
+def test_horizontal_time_div_getter():
+    with expected_protocol(SR860, [("GSPD?", "16")]) as inst:
+        assert inst.horizontal_time_div == 16
