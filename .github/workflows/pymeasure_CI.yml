@@ -54,8 +54,6 @@ jobs:
         uses: astral-sh/ruff-action@v3
         with:
           args: "check --output-format github"
-      - name: Set up flake8 annotations
-        uses: rbialon/flake8-annotations@v1
       - name: Lint with flake8
         run: |
           pip install flake8
