@@ -516,15 +516,25 @@ def test_tcp_ping_failure(mock_socket_cls):
 
 
 def test_system_setup():
+    setup_block = b"#210SETUP_DATA"
     with expected_protocol(
         RigolDHO924S,
         [
-            (b":SYST:SET?", b"SETUP_DATA"),
-            (b":SYST:SET SETUP_DATA", None),
+            (b":SYST:SET?", setup_block),
+            (b":SYST:SET " + setup_block, None),
         ],
     ) as inst:
-        assert inst.system_setup == b"SETUP_DATA"
-        inst.system_setup = b"SETUP_DATA"
+        assert inst.system_setup == setup_block
+        inst.system_setup = setup_block
+
+
+def test_system_setup_invalid_header():
+    with expected_protocol(
+        RigolDHO924S,
+        [(b":SYST:SET?", b"XX")],
+    ) as inst:
+        with pytest.raises(ValueError, match="Invalid system setup binary block header"):
+            _ = inst.system_setup
 
 
 def test_lock_fp_key():

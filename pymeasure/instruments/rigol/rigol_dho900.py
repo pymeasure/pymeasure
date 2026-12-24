@@ -607,6 +607,10 @@ class RigolDHO900(DHOBase):
         self.write(":SYST:RES")
         log.info("Waiting for oscilloscope to reboot and reconnect...")
         resource_name = getattr(self.adapter, "resource_name", "")
+        conn = getattr(self.adapter, "connection", None)
+        orig_read_term = getattr(conn, "read_termination", None)
+        orig_write_term = getattr(conn, "write_termination", None)
+        orig_timeout = getattr(conn, "timeout", None)
         try:
             self.adapter.close()
         except (OSError, VisaIOError) as err:
@@ -622,8 +626,14 @@ class RigolDHO900(DHOBase):
         else:
             self._wait_for_usb_reboot(timeout, ping_interval)
 
-        self.adapter.connection.read_termination = "\n"
-        self.adapter.connection.timeout = 5000
+        self.adapter.connection.read_termination = (
+            orig_read_term if isinstance(orig_read_term, str) else "\n"
+        )
+        if isinstance(orig_write_term, str):
+            self.adapter.connection.write_termination = orig_write_term
+        self.adapter.connection.timeout = (
+            orig_timeout if isinstance(orig_timeout, (int, float)) else 5000
+        )
         log.info("Oscilloscope reboot and reconnection complete.")
 
     def _wait_for_tcpip_reboot(self, resource_name: str, timeout: int, interval: int) -> None:
@@ -697,9 +707,27 @@ class RigolDHO900(DHOBase):
 
     @property
     def system_setup(self) -> bytes:
-        """Control the raw data stream of the system setup file (bytes)."""
+        """Control the raw IEEE 488.2 binary block of the system setup file (bytes)."""
         self.write(":SYST:SET?")
-        return self.read_bytes(-1)
+        header = self.read_bytes(2)
+        if len(header) < 2 or header[0:1] != b"#" or not header[1:2].isdigit():
+            self.adapter.flush_read_buffer()
+            raise ValueError(f"Invalid system setup binary block header: {header!r}")
+        digits_count = int(header[1:2])
+        size_bytes = self.read_bytes(digits_count)
+        if len(size_bytes) != digits_count or not size_bytes.isdigit():
+            self.adapter.flush_read_buffer()
+            raise ValueError(f"Invalid system setup length field: {size_bytes!r}")
+        expected_len = int(size_bytes)
+        payload = self.read_bytes(expected_len)
+        if len(payload) != expected_len:
+            raise ValueError(
+                f"Incomplete system setup payload: expected {expected_len} bytes, "
+                f"got {len(payload)}"
+            )
+        if hasattr(self.adapter, "resource_name") and "TCPIP" in self.adapter.resource_name:
+            self.read_bytes(1)
+        return header + size_bytes + payload
 
     @system_setup.setter
     def system_setup(self, setup_string: bytes) -> None:

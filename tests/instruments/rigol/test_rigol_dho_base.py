@@ -54,6 +54,12 @@ class TestStatus:
         ) as inst:
             assert inst.status_byte == 0
 
+    def test_init_merges_caller_tcpip_kwargs(self):
+        with expected_protocol(
+            DHOBase, [], tcpip={"timeout": 10000, "read_termination": "\r\n"}
+        ) as inst:
+            assert isinstance(inst, DHOBase)
+
 # ======================================================================= #
 #  Channel properties                                                      #
 # ======================================================================= #

@@ -185,10 +185,14 @@ class DHOBase(SCPIMixin, Instrument):
     ch_4 = Instrument.ChannelCreator(DHOBaseChannel, 4)
 
     def __init__(self, adapter: AdapterType, name: str = "Rigol DHO", **kwargs):
+        tcpip_defaults: dict = {"read_termination": "\n", "write_termination": "\n"}
+        caller_tcpip = kwargs.pop("tcpip", None)
+        if isinstance(caller_tcpip, dict):
+            tcpip_defaults.update(caller_tcpip)
         super().__init__(
             adapter,
             name,
-            tcpip={"read_termination": "\n", "write_termination": "\n"},
+            tcpip=tcpip_defaults,
             **kwargs,
         )
 
