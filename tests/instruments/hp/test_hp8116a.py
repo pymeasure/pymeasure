@@ -23,6 +23,8 @@
 #
 
 
+import pytest
+
 from pymeasure.instruments.hp import HP8116A
 from pymeasure.instruments.hp.hp8116a import Status
 from pymeasure.test import expected_protocol
@@ -65,6 +67,22 @@ def test_sweep_time():
     with expected_protocol(HP8116AWithMockStatus, init_comm + [("SWT 5 S", None)]) as inst:
         # This test tests also the generate_1_2_5_sequence method and truncation.
         inst.sweep_time = 3
+
+
+@pytest.mark.parametrize("value, command", [
+    (-1.5, "OFS -1.5 V"),
+    (-0.5, "OFS -500 MV"),
+    (0, "OFS 0 V"),
+    (0.1, "OFS 100 MV"),
+])
+def test_offset_setter(value, command):
+    with expected_protocol(HP8116AWithMockStatus, init_comm + [(command, None)]) as inst:
+        inst.offset = value
+
+
+def test_low_level_setter_negative():
+    with expected_protocol(HP8116AWithMockStatus, init_comm + [("LOL -8 V", None)]) as inst:
+        inst.low_level = -8
 
 
 def test_limit_enabled():
