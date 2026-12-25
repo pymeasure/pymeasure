@@ -100,6 +100,9 @@ proper_adapters = []
 need_init_communication = [
     "SwissArmyFake",
     "FakeInstrument",
+    "ThorlabsMC2000",
+    "ThorlabsMC2000B",
+    "ThorlabsMC2000Base",
     "ThorlabsPM100USB",
     "ThorlabsPro8000",
     "Keithley2400",

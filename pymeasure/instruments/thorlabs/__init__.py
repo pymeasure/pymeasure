@@ -23,5 +23,6 @@
 #
 
 from .thorlabsmbxseries import ThorlabsMBXSeries
+from .thorlabsmc2000 import ThorlabsMC2000, ThorlabsMC2000B
 from .thorlabspm100usb import ThorlabsPM100USB
 from .thorlabspro8000 import ThorlabsPro8000
