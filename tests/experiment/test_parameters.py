@@ -132,6 +132,20 @@ def test_float_value():
                              ('decimals are', 'decimals')]
 
 
+@pytest.mark.parametrize("value, text", [
+    (1.5, "1.5 V"),
+    (2e6, "2e+06 V"),
+    (1234567.891, "1234567.891 V"),
+    (0.1 + 0.2, "0.30000000000000004 V"),
+])
+def test_float_str_round_trip(value, text):
+    p = FloatParameter('Test', units='V')
+    p.value = value
+    assert str(p) == text
+    p.value = str(p)
+    assert p.value == value
+
+
 def test_float_bounds():
     p = FloatParameter('Test', minimum=0.1, maximum=0.5)
     p.value = 0.3
