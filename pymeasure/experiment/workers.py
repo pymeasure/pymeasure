@@ -27,7 +27,8 @@ import logging
 import time
 import traceback
 from collections.abc import Sequence
-from multiprocessing import Queue
+from multiprocessing import Queue as ProcessQueue
+from queue import Queue
 from typing import Any
 
 import numpy as np
@@ -58,7 +59,7 @@ class Worker(StoppableThread):
     def __init__(
         self,
         results: Results,
-        log_queue: Queue | None = None,
+        log_queue: Queue | ProcessQueue | None = None,
         log_level: int = logging.INFO,
         port: int | None = None,
     ):
