@@ -46,7 +46,9 @@ def _read_sequence_file(filename: str, names: Iterable[str]) -> StringIO:
 
     Files with a byte order mark (BOM) are UTF-8. Older versions saved the files without a BOM,
     either in the locale encoding or in UTF-8, depending on the computer and the Python version.
-    These files are UTF-8 if they contain a non-ASCII parameter name in this encoding.
+    These files are read as UTF-8 if they contain a non-ASCII parameter name in this encoding, and
+    in the locale encoding otherwise. If the first encoding cannot decode the file, the other one
+    is used.
 
     :param filename: Name of the file.
     :param names: Names of the parameters which can be used in the sequence.
@@ -54,12 +56,13 @@ def _read_sequence_file(filename: str, names: Iterable[str]) -> StringIO:
     path = Path(filename)
     data = path.read_bytes()
     if data.startswith(codecs.BOM_UTF8):
-        encoding = "utf-8-sig"
-    elif any(f'"{name}"'.encode() in data for name in names if not name.isascii()):
-        encoding = "utf-8"
-    else:
-        encoding = "locale"
-    return StringIO(path.read_text(encoding=encoding))
+        return StringIO(path.read_text(encoding="utf-8-sig"))
+    is_utf8 = any(f'"{name}"'.encode() in data for name in names if not name.isascii())
+    first, second = ("utf-8", "locale") if is_utf8 else ("locale", "utf-8")
+    try:
+        return StringIO(path.read_text(encoding=first))
+    except UnicodeDecodeError:
+        return StringIO(path.read_text(encoding=second))
 
 
 class SequencerTreeModel(QtCore.QAbstractItemModel):

@@ -158,6 +158,27 @@ def test_read_sequence_file_in_locale_encoding(set_locale_encoding, tmp_path, na
     assert text == sequence
 
 
+@pytest.mark.parametrize(
+    ("sequence", "encoding", "locale_encoding"),
+    [
+        # "ÂµA" in cp1252 has the same bytes as "µA" in UTF-8.
+        ('- "Größe", "[1, 2]"\n-- "ÂµA", "[3]"', "cp1252", "cp1252"),
+        ('- "Sample", "[\'試料\']"', "utf-8", "cp932"),
+    ],
+)
+def test_read_sequence_file_in_other_encoding(
+    set_locale_encoding, tmp_path, sequence, encoding, locale_encoding
+):
+    """The other encoding is used if the file cannot be decoded with the first one."""
+    path = tmp_path / "old.txt"
+    path.write_text(sequence, encoding=encoding)
+    set_locale_encoding(locale_encoding)
+
+    text = sequencer_widget._read_sequence_file(str(path), ["Sample", "µA"]).read()
+
+    assert text == sequence
+
+
 def test_load_utf8_sequence_without_bom(
     non_ascii_widget, set_locale_encoding, monkeypatch, tmp_path
 ):
