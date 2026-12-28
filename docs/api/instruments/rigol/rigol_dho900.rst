@@ -4,9 +4,6 @@ Rigol DHO900 oscilloscope
 
 .. currentmodule:: pymeasure.instruments.rigol.rigol_dho900
 
-API reference
-=============
-
 .. autoclass:: RigolDHO900
     :members:
     :show-inheritance:
