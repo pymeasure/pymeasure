@@ -627,7 +627,9 @@ class RigolDHO900(DHOBase):
             self._wait_for_usb_reboot(timeout, ping_interval)
 
         self.adapter.connection.read_termination = (
-            orig_read_term if isinstance(orig_read_term, str) else "\n"
+            orig_read_term
+            if orig_read_term is None or isinstance(orig_read_term, str)
+            else "\n"
         )
         if isinstance(orig_write_term, str):
             self.adapter.connection.write_termination = orig_write_term

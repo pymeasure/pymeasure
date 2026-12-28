@@ -434,6 +434,19 @@ def test_system_reboot_usb(mock_sleep):
 
 
 @patch("pymeasure.instruments.rigol.rigol_dho900.time.sleep")
+def test_system_reboot_preserves_none_read_termination_and_timeout(mock_sleep):
+    with expected_protocol(
+        RigolDHO924S,
+        [(b":SYST:RES", None)],
+    ) as inst:
+        inst.adapter.connection.read_termination = None
+        inst.adapter.connection.timeout = 12000
+        inst.reboot()
+        assert inst.adapter.connection.read_termination is None
+        assert inst.adapter.connection.timeout == 12000
+
+
+@patch("pymeasure.instruments.rigol.rigol_dho900.time.sleep")
 @patch.object(RigolDHO924S, "_wait_for_tcpip_reboot")
 def test_system_reboot_tcpip(mock_wait_tcpip, mock_sleep):
     with expected_protocol(
@@ -529,12 +542,14 @@ def test_system_setup():
 
 
 def test_system_setup_invalid_header():
-    with expected_protocol(
-        RigolDHO924S,
-        [(b":SYST:SET?", b"XX")],
-    ) as inst:
-        with pytest.raises(ValueError, match="Invalid system setup binary block header"):
-            _ = inst.system_setup
+    with (
+        expected_protocol(
+            RigolDHO924S,
+            [(b":SYST:SET?", b"XX")],
+        ) as inst,
+        pytest.raises(ValueError, match="Invalid system setup binary block header"),
+    ):
+        _ = inst.system_setup
 
 
 def test_lock_fp_key():
