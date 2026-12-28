@@ -66,3 +66,20 @@ def test_aux_out_small_values(value, command):
         [(command, None)],
     ) as inst:
         inst.aux_out_1 = value
+
+
+@pytest.mark.parametrize("value", (0, 16))
+def test_horizontal_time_div_getter(value):
+    with expected_protocol(SR860, [("GSPD?", f"{value}")]) as inst:
+        assert inst.horizontal_time_div == value
+
+
+@pytest.mark.parametrize("value", (0, 15, 16))
+def test_horizontal_time_div_setter(value):
+    with expected_protocol(SR860, [(f"GSPD {value}", None)]) as inst:
+        inst.horizontal_time_div = value
+
+
+def test_horizontal_time_div_setter_rejects_17():
+    with expected_protocol(SR860, []) as inst, pytest.raises(ValueError):
+        inst.horizontal_time_div = 17
