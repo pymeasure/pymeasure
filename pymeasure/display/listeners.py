@@ -23,7 +23,7 @@
 #
 
 import logging
-from multiprocessing import Queue
+from queue import Queue
 from typing import Any
 
 from ..experiment.procedure import ProcedureStatus

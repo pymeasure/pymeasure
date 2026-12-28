@@ -25,6 +25,7 @@ import importlib
 import logging
 import os
 import tempfile
+import threading
 from time import sleep
 
 import pytest
@@ -106,6 +107,15 @@ def test_worker_closes_file_after_finishing():
 
     # Test if the file has been properly closed by removing the file
     os.remove(file)
+
+
+def test_worker_leaves_no_thread_behind(tmp_path):
+    worker = Worker(Results(RandomProcedure(), str(tmp_path / 'data.csv')))
+    threads = set(threading.enumerate())
+    worker.start()
+    # Worker.join() can return just before the thread ends
+    threading.Thread.join(worker, timeout=20.0)
+    assert set(threading.enumerate()) <= threads
 
 
 @pytest.mark.skipif(not tcp_libs_available,
