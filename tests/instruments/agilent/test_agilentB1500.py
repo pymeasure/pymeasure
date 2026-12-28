@@ -55,6 +55,21 @@ from pymeasure.test import expected_protocol
 class TestB1500:
     """Tests for B1500 functionality."""
 
+    @pytest.mark.parametrize(
+        "kwargs, read, write",
+        [
+            ({}, "\r\n", "\r\n"),
+            ({"read_termination": "\r\n", "write_termination": "\r\n"}, "\r\n", "\r\n"),
+            ({"read_termination": "\n"}, "\n", "\r\n"),
+            ({"write_termination": "\n"}, "\r\n", "\n"),
+        ],
+    )
+    def test_termination(self, kwargs, read, write):
+        """Test that the user can replace the default termination characters."""
+        inst = AgilentB1500("GPIB::8::INSTR", visa_library="@sim", **kwargs)
+        assert inst.adapter.connection.read_termination == read
+        assert inst.adapter.connection.write_termination == write
+
     def test_restore_settings(self):
         """Test restore_settings method."""
         with expected_protocol(
