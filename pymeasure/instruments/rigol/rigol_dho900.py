@@ -120,12 +120,12 @@ class DHO900Channel(DHOBaseChannel):
             self.display_enabled = display_enabled
         if invert is not None:
             self.invert = invert
-        if offset is not None:
-            self.offset = offset
-        if scale is not None:
-            self.scale = scale
         if probe is not None:
             self.probe = probe
+        if scale is not None:
+            self.scale = scale
+        if offset is not None:
+            self.offset = offset
         if label_enabled is not None:
             self.label_enabled = label_enabled
         if label is not None:
