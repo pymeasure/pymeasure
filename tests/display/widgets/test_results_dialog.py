@@ -26,7 +26,7 @@ import pytest
 
 from pymeasure.display.Qt import QtWidgets
 from pymeasure.display.widgets import ResultsDialog
-from pymeasure.experiment import Parameter, Procedure
+from pymeasure.experiment import Metadata, Parameter, Procedure
 from pymeasure.experiment.results import Results
 
 
@@ -41,6 +41,13 @@ class _DummyProcedure(Procedure):
     y = Parameter("Y", default="other")
 
     DATA_COLUMNS = ["x", "y"]
+
+
+class _MetadataProcedure(_DummyProcedure):
+    """A procedure with metadata that may be missing from a results file."""
+
+    recorded = Metadata("Recorded")
+    missing = Metadata("Missing")
 
 
 def _make_results_file(path):
@@ -92,6 +99,28 @@ def test_update_preview_loads_file_contents(qtbot, tmp_path, extension):
         names.append(item.text(0))
     assert "X" in names
     assert "Y" in names
+
+
+def test_update_preview_skips_metadata_missing_from_file(qtbot, tmp_path):
+    """`update_preview` should list only the metadata stored in the file."""
+    data_file = tmp_path / "data.csv"
+    data_file.write_text(
+        f"#Procedure: <{__name__}._MetadataProcedure>\n"
+        "#Parameters:\n#\tX: value\n#\tY: other\n"
+        "#Metadata:\n#\tRecorded: 5\n"
+        "#Data:\nx,y\nvalue,other\n",
+        encoding=Results.ENCODING,
+    )
+
+    dialog = ResultsDialog(_MetadataProcedure)
+    qtbot.addWidget(dialog)
+
+    dialog.update_preview(str(data_file))
+
+    assert dialog.preview_metadata.topLevelItemCount() == 1
+    item = dialog.preview_metadata.topLevelItem(0)
+    assert item is not None
+    assert (item.text(0), item.text(1)) == ("Recorded", "5")
 
 
 @pytest.mark.parametrize("extension", [".csv", ".txt"])
