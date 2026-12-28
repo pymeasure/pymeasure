@@ -399,12 +399,14 @@ class Results:
     def parse_header(
         header: str, procedure_class: type[P] | None = None
     ) -> P | Procedure | UnknownProcedure:
-        """Return a Procedure object with the parameters as defined in the header text."""
+        """Restore a procedure's parameters and metadata from their respective header sections."""
 
         header_list = header.split(Results.LINE_BREAK)
         procedure_module = None
         procedure_class_name = None
-        parameters = {}
+        parameters: dict[str, str] = {}
+        metadata_values: dict[str, str] = {}
+        section = parameters
         for line in header_list:
             if line.startswith(Results.COMMENT):
                 line = line[1:]  # Uncomment
@@ -417,13 +419,17 @@ class Results:
                 if search is not None:
                     procedure_module = search.group("module")
                     procedure_class_name = search.group("class")
+            elif line == "Parameters:":
+                section = parameters
+            elif line == "Metadata:":
+                section = metadata_values
             elif line.startswith("\t"):
                 separator = ": "
                 partitioned_line = line[1:].partition(separator)
                 if partitioned_line[1] != separator:
                     raise ValueError(f"Error partitioning header line {line}.")
                 else:
-                    parameters[partitioned_line[0]] = partitioned_line[2]
+                    section[partitioned_line[0]] = partitioned_line[2]
 
         if procedure_class is not None:
             procedure = procedure_class()
@@ -453,8 +459,8 @@ class Results:
 
         # Fill the procedure with the metadata found
         for name, metadata in procedure.metadata_objects().items():
-            if metadata.name in parameters:
-                value = parameters[metadata.name]
+            if metadata.name in metadata_values:
+                value = metadata_values[metadata.name]
                 setattr(procedure, name, value)
 
                 # Set the value in the metadata

@@ -33,7 +33,8 @@ import pytest
 from data.procedure_for_testing import RandomProcedure
 
 from pymeasure.experiment import BooleanParameter
-from pymeasure.experiment.procedure import Parameter, Procedure, ProcedureStatus, UnknownProcedure
+from pymeasure.experiment.parameters import Metadata, Parameter
+from pymeasure.experiment.procedure import Procedure, ProcedureStatus, UnknownProcedure
 from pymeasure.experiment.results import CSVFormatter, Results
 from pymeasure.units import ureg
 
@@ -397,3 +398,40 @@ def test_parse_header_unknown_procedure_does_not_raise():
     procedure = Results.parse_header(header)
     assert isinstance(procedure, UnknownProcedure)
     assert procedure.parameter_objects() == {}
+
+
+@pytest.mark.parametrize("store_metadata", [False, True])
+def test_load_keeps_parameters_and_metadata_with_the_same_label(tmp_path, store_metadata):
+    """Loading a saved setting must not overwrite or invent a readback."""
+
+    class RangeProcedure(Procedure):
+        DATA_COLUMNS = ["signal"]
+        requested = Parameter("Range", default="automatic")
+        measured = Metadata("Range")
+
+    procedure = RangeProcedure()
+    procedure.requested = "high"
+    procedure.measured = "low"
+    filename = str(tmp_path / "results.csv")
+    results = Results(procedure, filename)
+    if store_metadata:
+        results.store_metadata()
+
+    loaded = Results.load(filename, procedure_class=RangeProcedure).procedure
+    assert isinstance(loaded, RangeProcedure)
+    assert loaded.requested == "high"
+    assert loaded.measured == ("low" if store_metadata else None)
+    assert loaded.metadata_objects()["measured"].evaluated is store_metadata
+
+
+def test_parse_header_does_not_use_metadata_for_a_missing_parameter():
+    """A setting added to a procedure after a run should keep its default."""
+
+    class RangeProcedure(Procedure):
+        requested = Parameter("Range", default="automatic")
+        measured = Metadata("Range")
+
+    header = "#Parameters:\n#Metadata:\n#\tRange: low"
+    loaded = Results.parse_header(header, RangeProcedure)
+    assert loaded.requested == "automatic"
+    assert loaded.measured == "low"

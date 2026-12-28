@@ -120,6 +120,8 @@ class ResultsDialog(QtWidgets.QFileDialog):
 
             self.preview_metadata.clear()
             for metadata in results.procedure.metadata_objects().values():
+                if not metadata.is_set():
+                    continue  # Not recorded in this file
                 new_item = QtWidgets.QTreeWidgetItem([metadata.name, str(metadata)])
                 self.preview_metadata.addTopLevelItem(new_item)
             self.preview_metadata.sortItems(0, QtCore.Qt.SortOrder.AscendingOrder)
