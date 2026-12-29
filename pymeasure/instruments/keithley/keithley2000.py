@@ -198,7 +198,7 @@ class Keithley2000(KeithleyBuffer, SCPIMixin, Instrument):
         cast=int
     )
     voltage_ac_range = Instrument.control(
-        ":SENS:VOLT:AC:RANG?", ":SENS:VOLT:RANG:AUTO 0;:SENS:VOLT:AC:RANG %g",
+        ":SENS:VOLT:AC:RANG?", ":SENS:VOLT:AC:RANG:AUTO 0;:SENS:VOLT:AC:RANG %g",
         """ Control (floating) the AC voltage range in
         Volts, which can take values from 0 to 757.5 V.
         Auto-range is disabled when this property is set. """,
@@ -371,7 +371,7 @@ class Keithley2000(KeithleyBuffer, SCPIMixin, Instrument):
         cast=int
     )
     period_threshold = Instrument.control(
-        ":SENS:PER:THR:VOLT:RANG?", ":SENS:PRE:THR:VOLT:RANG %g",
+        ":SENS:PER:THR:VOLT:RANG?", ":SENS:PER:THR:VOLT:RANG %g",
         """ Control (floating) the voltage signal threshold
         level in Volts for the period measurement, which can take values
         from 0 to 1010 V. """,

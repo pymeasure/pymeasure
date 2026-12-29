@@ -850,7 +850,7 @@ def test_measure_resistance(comm_pairs, args, kwargs, value):
      (), {}, None),
     ([(b'*LANG SCPI', None),
       (b':SENS:FUNC "VOLT:AC"', None),
-      (b':SENS:VOLT:RANG:AUTO 0;:SENS:VOLT:AC:RANG 1', None)],
+      (b':SENS:VOLT:AC:RANG:AUTO 0;:SENS:VOLT:AC:RANG 1', None)],
      (), {'ac': True}, None),
 ))
 def test_measure_voltage(comm_pairs, args, kwargs, value):
@@ -877,3 +877,27 @@ def test_trigger_single_autozero():
              (b'AZER:ONCE', None)],
     ) as inst:
         assert inst.trigger_single_autozero() is None
+
+
+def test_capacitance_range_setter_command():
+    with expected_protocol(
+        KeithleyDMM6500,
+        [(b'*LANG SCPI', None), (b':SENS:CAP:RANG:AUTO 0;:SENS:CAP:RANG 1e-06', None)],
+    ) as inst:
+        inst.capacitance_range = 1e-06
+
+
+def test_period_threshold_setter_command():
+    with expected_protocol(
+        KeithleyDMM6500,
+        [(b'*LANG SCPI', None), (b':SENS:PER:THR:RANG 10', None)],
+    ) as inst:
+        inst.period_threshold = 10
+
+
+def test_voltage_ac_range_setter_command():
+    with expected_protocol(
+        KeithleyDMM6500,
+        [(b'*LANG SCPI', None), (b':SENS:VOLT:AC:RANG:AUTO 0;:SENS:VOLT:AC:RANG 10', None)],
+    ) as inst:
+        inst.voltage_ac_range = 10

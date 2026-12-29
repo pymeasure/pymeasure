@@ -651,7 +651,7 @@ class KeithleyDMM6500(SCPIMixin, Instrument):
     # AC
     voltage_ac_range = Instrument.control(
         ":SENS:VOLT:AC:RANG?",
-        ":SENS:VOLT:RANG:AUTO 0;:SENS:VOLT:AC:RANG %g",
+        ":SENS:VOLT:AC:RANG:AUTO 0;:SENS:VOLT:AC:RANG %g",
         """ Control the AC voltage positive full-scale measure range in Volts.
         Available ranges are 0.1, 1, 10, 100, 750.
         Auto-range is disabled when this property is set. See also the :attr:`range`.
@@ -928,7 +928,7 @@ class KeithleyDMM6500(SCPIMixin, Instrument):
     )
     period_threshold = Instrument.control(
         ":SENS:PER:THR:RANG?",
-        ":SENS:PRE:THR:RANG %g",
+        ":SENS:PER:THR:RANG %g",
         """ Control the expected input level in Volts for the period measurement
         (float strictly from 0.1 to 750V).""",
         validator=truncated_range,
@@ -1029,7 +1029,7 @@ class KeithleyDMM6500(SCPIMixin, Instrument):
     )
     capacitance_range = Instrument.control(
         ":SENS:CAP:RANG?",
-        ":SENS:CAP:RANG:AUTO 0;:SENS:CURR:RANG %g",
+        ":SENS:CAP:RANG:AUTO 0;:SENS:CAP:RANG %g",
         """ Control the capacitance full-scale measure range in Farad.
         Available ranges are 1e-9, 10e-9, 100e-9, 1e-6, 10e-6, 100e-6, 1e-3.
         Auto-range is disabled when this property is set. See also the :attr:`range`.""",
