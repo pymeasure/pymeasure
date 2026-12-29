@@ -45,6 +45,7 @@ from pymeasure.instruments.advantest.advantestR624X import (
     SequenceInterruptionType,
     SequenceWaitMode,
     SweepMode,
+    TriggerOutputSignalTiming,
     VoltageRange,
     seq_clear_program,
     seq_comparison_limits,
@@ -1217,6 +1218,40 @@ def test_ch_trigger_output_timing():
         [("tot 1,4", None)]
     ) as inst:
         inst.ch_A.trigger_output_timing = 4
+
+
+@pytest.mark.parametrize("value", [0, 63])
+def test_ch_trigger_output_timing_limits(value):
+    with expected_protocol(
+        AdvantestR6246,
+        [(f"tot 1,{value}", None)]
+    ) as inst:
+        inst.ch_A.trigger_output_timing = value
+
+
+def test_ch_trigger_output_timing_all_flags():
+    all_flags = (
+        TriggerOutputSignalTiming.END_OF_SWEEP
+        | TriggerOutputSignalTiming.END_OF_THE_PULSE_WIDTH
+        | TriggerOutputSignalTiming.END_OF_THE_PULSE_CYCLE
+        | TriggerOutputSignalTiming.END_OF_MEASUREMENT
+        | TriggerOutputSignalTiming.START_OF_MEASUREMENT
+        | TriggerOutputSignalTiming.START_OF_OCCURRENCE
+    )
+    with expected_protocol(
+        AdvantestR6246,
+        [("tot 1,63", None)]
+    ) as inst:
+        inst.ch_A.trigger_output_timing = all_flags
+
+
+@pytest.mark.parametrize("value", [-1, 64])
+def test_ch_trigger_output_timing_out_of_range(value):
+    with expected_protocol(
+        AdvantestR6246,
+        []
+    ) as inst, pytest.raises(ValueError):
+        inst.ch_A.trigger_output_timing = value
 
 
 def test_ch_trigger_input():

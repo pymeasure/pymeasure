@@ -1993,7 +1993,7 @@ class SMUChannel(Channel):
 
         """,
         validator=strict_range,
-        values=range(63),
+        values=[0, 63],
         # get_process=lambda v: TriggerOutputSignalTiming(int(v)),
     )
 
