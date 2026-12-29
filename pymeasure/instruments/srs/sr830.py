@@ -267,7 +267,7 @@ class SR830(IEEE4882Mixin, Instrument):
         """ An integer property that controls the harmonic that is measured.
         Allowed values are 1 to 19999. Can be set. """,
         validator=strict_discrete_set,
-        values=range(1, 19999),
+        values=range(1, 20000),
     )
     input_config = Instrument.control(
         "ISRC?", "ISRC %d",

@@ -109,7 +109,7 @@ class SR860(IEEE4882Mixin, Instrument):
         """An integer property that controls the harmonic that is measured.
         Allowed values are 1 to 99. Can be set.""",
         validator=strict_discrete_set,
-        values=range(1, 99),
+        values=range(1, 100),
         cast=int,
     )
     harmonicdual = Instrument.control(
@@ -117,7 +117,7 @@ class SR860(IEEE4882Mixin, Instrument):
         """An integer property that controls the harmonic in dual reference mode that is measured.
         Allowed values are 1 to 99. Can be set.""",
         validator=strict_discrete_set,
-        values=range(1, 99),
+        values=range(1, 100),
         cast=int,
     )
     sine_voltage = Instrument.control(

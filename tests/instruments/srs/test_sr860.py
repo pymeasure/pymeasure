@@ -83,3 +83,27 @@ def test_horizontal_time_div_setter(value):
 def test_horizontal_time_div_setter_rejects_17():
     with expected_protocol(SR860, []) as inst, pytest.raises(ValueError):
         inst.horizontal_time_div = 17
+
+
+@pytest.mark.parametrize("value", (1, 99))
+def test_harmonic_setter(value):
+    with expected_protocol(SR860, [(f"Harm {value}", None)]) as inst:
+        inst.harmonic = value
+
+
+@pytest.mark.parametrize("value", (0, 100))
+def test_harmonic_setter_rejects_out_of_range(value):
+    with expected_protocol(SR860, []) as inst, pytest.raises(ValueError):
+        inst.harmonic = value
+
+
+@pytest.mark.parametrize("value", (1, 99))
+def test_harmonicdual_setter(value):
+    with expected_protocol(SR860, [(f"HARMDUAL {value}", None)]) as inst:
+        inst.harmonicdual = value
+
+
+@pytest.mark.parametrize("value", (0, 100))
+def test_harmonicdual_setter_rejects_out_of_range(value):
+    with expected_protocol(SR860, []) as inst, pytest.raises(ValueError):
+        inst.harmonicdual = value
