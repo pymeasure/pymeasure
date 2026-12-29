@@ -22,8 +22,13 @@
 # THE SOFTWARE.
 #
 
+import ast
 import configparser
+import logging
 import os
+
+
+log = logging.getLogger(__name__)
 
 
 def set_file(filename: str) -> None:
@@ -62,5 +67,18 @@ def set_mpl_rcparams(config: configparser.ConfigParser) -> None:
     if config.has_section("matplotlib.rcParams"):
         import matplotlib
 
-        for key, value in section_items(config, "matplotlib.rcParams").items():
-            matplotlib.rcParams[key] = eval(value)  # pyright: ignore[reportArgumentType]
+        for key, raw_value in section_items(config, "matplotlib.rcParams").items():
+            try:
+                value = ast.literal_eval(raw_value)
+            except (SyntaxError, ValueError) as error:
+                log.warning(
+                    "Ignoring matplotlib rcParam %r because its value is not a literal: %s",
+                    key,
+                    error,
+                )
+                continue
+
+            try:
+                matplotlib.rcParams[key] = value
+            except (KeyError, TypeError, ValueError) as error:
+                log.warning("Ignoring invalid matplotlib rcParam %r: %s", key, error)

@@ -141,7 +141,7 @@ def test_set_mpl_rcparams_ignores_default_section(monkeypatch):
     assert matplotlib.rcParams["figure.dpi"] == 100
 
 
-def test_set_mpl_rcparams_uses_eval(monkeypatch):
+def test_set_mpl_rcparams_parses_literals(monkeypatch):
     matplotlib = pytest.importorskip("matplotlib")
     config = configparser.ConfigParser()
     config.add_section("matplotlib.rcParams")
@@ -151,6 +151,35 @@ def test_set_mpl_rcparams_uses_eval(monkeypatch):
         matplotlib.rcParams, "figure.figsize", matplotlib.rcParams["figure.figsize"]
     )
     set_mpl_rcparams(config)
-    # The string "[6, 4]" is eval'd into a python list, not kept as a string.
+    # The string "[6, 4]" is parsed into a Python list, not kept as a string.
     assert matplotlib.rcParams["figure.figsize"] == [6, 4]
     assert isinstance(matplotlib.rcParams["figure.figsize"], list)
+
+
+def test_set_mpl_rcparams_parses_string_literals(monkeypatch):
+    matplotlib = pytest.importorskip("matplotlib")
+    config = configparser.ConfigParser()
+    config.add_section("matplotlib.rcParams")
+    config["matplotlib.rcParams"]["axes.facecolor"] = "'white'"
+    monkeypatch.setitem(
+        matplotlib.rcParams, "axes.facecolor", matplotlib.rcParams["axes.facecolor"]
+    )
+    set_mpl_rcparams(config)
+    assert matplotlib.rcParams["axes.facecolor"] == "white"
+
+
+def test_set_mpl_rcparams_does_not_execute_expressions(monkeypatch, tmp_path):
+    matplotlib = pytest.importorskip("matplotlib")
+    marker = tmp_path / "eval-marker"
+    config = configparser.ConfigParser()
+    config.add_section("matplotlib.rcParams")
+    config["matplotlib.rcParams"]["text.usetex"] = (
+        f"__import__('pathlib').Path({str(marker)!r}).write_text('executed') or True"
+    )
+    original = matplotlib.rcParams["text.usetex"]
+    monkeypatch.setitem(matplotlib.rcParams, "text.usetex", original)
+
+    set_mpl_rcparams(config)
+
+    assert not marker.exists()
+    assert matplotlib.rcParams["text.usetex"] == original

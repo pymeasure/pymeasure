@@ -23,6 +23,10 @@ Deprecated
 
 Changed
 -------
+- Parse :code:`[matplotlib.rcParams]` values as Python literals instead of
+  executing them as Python code.
+  Numeric, boolean, quoted string, list, and tuple values remain supported.
+  Expression-based values such as :code:`cycler(...)` are ignored for safety.
 - For property creators :code:`Instrument.control`... the conversion parameters (:code:`cast` etc.) are keyword only, now.
 - Refactored :class:`.Parameter` and :class:`.Metadata` to share a common descriptor base (``_InstanceValueDescriptor``).
   Values are now eagerly converted at assignment time via :meth:`~Parameter.convert` (identity for ``Metadata``).
