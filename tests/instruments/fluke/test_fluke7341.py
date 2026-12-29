@@ -42,6 +42,14 @@ def test_setpoint_setter():
         inst.set_point = 150
 
 
+def test_setpoint_setter_fahrenheit():
+    with expected_protocol(Fluke7341,
+                           [("u=f", None), ("s=200", None)],
+                           ) as inst:
+        inst.unit = "f"
+        inst.set_point = 200
+
+
 def test_temperature_getter():
     with expected_protocol(Fluke7341,
                            [("t", "t: 55.69 C")],

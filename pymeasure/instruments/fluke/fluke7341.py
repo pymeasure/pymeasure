@@ -24,7 +24,7 @@
 
 from pymeasure.instruments import Instrument
 from pymeasure.instruments.instrument import AdapterType
-from pymeasure.instruments.validators import strict_discrete_set, strict_range
+from pymeasure.instruments.validators import strict_discrete_set
 
 
 class Fluke7341(Instrument):
@@ -52,10 +52,10 @@ class Fluke7341(Instrument):
         return super().read(**kwargs).split(":")[-1]
 
     set_point = Instrument.control("s", "s=%g",
-                                   """Control the temperature setpoint (float from -40 to 150 °C)
-                                   The unit is as defined in property :attr:`~.unit`.""",
-                                   validator=strict_range,
-                                   values=(-40, 150),
+                                   """Control the temperature setpoint (float).
+                                   The unit is as defined in property :attr:`~.unit`.
+                                   The driver does not check the range, as the valid range
+                                   depends on the unit: -40 to 150 °C according to the manual.""",
                                    preprocess_reply=lambda x: x.split()[0],
                                    )
 
