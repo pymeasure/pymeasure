@@ -123,3 +123,15 @@ def test_aux_out_small_values(value, command):
         [(command, None)],
     ) as inst:
         inst.aux_out_1 = value
+
+
+@pytest.mark.parametrize("value", (1, 19999))
+def test_harmonic_setter(value):
+    with expected_protocol(SR830, [(f"HARM{value}", None)]) as inst:
+        inst.harmonic = value
+
+
+@pytest.mark.parametrize("value", (0, 20000))
+def test_harmonic_setter_rejects_out_of_range(value):
+    with expected_protocol(SR830, []) as inst, pytest.raises(ValueError):
+        inst.harmonic = value
