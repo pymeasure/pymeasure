@@ -33,7 +33,7 @@ def PS_custom_get_process(v):
 
 def PS_custom_set_process(v):
     """Convert float to proper int value, for working with the PS 120-10 """
-    return int(v * 1e2)
+    return round(v * 1e2)
 
 
 class PS120_10(IPS120_10):

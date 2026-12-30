@@ -22,6 +22,8 @@
 # THE SOFTWARE.
 #
 
+import pytest
+
 from pymeasure.instruments.oxfordinstruments.ps120_10 import PS120_10
 from pymeasure.test import expected_protocol
 
@@ -80,3 +82,19 @@ def test_field_setpoint():
                            [("R8", "R+00100")],
                            ) as inst:
         assert inst.field_setpoint == 1.0
+
+
+# In floating point, 0.29 * 100 is 28.999999999999996
+@pytest.mark.parametrize("name, value, message", [
+    ("current_setpoint", 0.29, "I29"),
+    ("current_setpoint", 1.13, "I113"),
+    ("field_setpoint", 0.29, "J29"),
+    ("field_setpoint", -0.29, "J-29"),
+    ("field_setpoint", 1.3, "J130"),
+    ("sweep_rate", 0.29, "T29"),
+])
+def test_setters_send_nearest_integer(name, value, message):
+    with expected_protocol(PS120_10,
+                           [(message, message[0])],
+                           ) as inst:
+        setattr(inst, name, value)
