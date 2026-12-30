@@ -67,9 +67,7 @@ class AgilentB1500(SCPIMixin, Instrument):
         name: str = "Agilent B1500 Semiconductor Parameter Analyzer",
         **kwargs,
     ):
-        kwargs.setdefault("read_termination", "\r\n")
-        kwargs.setdefault("write_termination", "\r\n")
-        super().__init__(adapter, name, **kwargs)
+        super().__init__(adapter, name, read_termination="\r\n", write_termination="\r\n", **kwargs)
         self._smu_references: dict[int, SMU] = {}
         self._data_format: AgilentB1500._data_formatting_generic | None = None
 

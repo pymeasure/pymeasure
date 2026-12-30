@@ -88,8 +88,8 @@ Initialization of the Instrument
 
     from pymeasure.instruments.agilent import AgilentB1500
 
-    # explicitly define r/w terminations; set sufficiently large timeout in milliseconds or None.
-    b1500=AgilentB1500("GPIB0::17::INSTR", read_termination='\r\n', write_termination='\r\n', timeout=600000)
+    # set sufficiently large timeout in milliseconds or None.
+    b1500=AgilentB1500("GPIB0::17::INSTR", timeout=600000)
     # query SMU config from instrument and initialize all SMU instances
     b1500.initialize_all_smus()
     # set data output format (required!)
