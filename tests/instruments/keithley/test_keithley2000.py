@@ -73,7 +73,7 @@ def test_measure_voltage():
     with expected_protocol(
         Keithley2000,
         [(":CONF:VOLT:AC", None),
-         (":SENS:VOLT:RANG:AUTO 0;:SENS:VOLT:AC:RANG 300", None),
+         (":SENS:VOLT:AC:RANG:AUTO 0;:SENS:VOLT:AC:RANG 300", None),
          ],
     ) as inst:
         inst.measure_voltage(max_voltage=300, ac=True)
@@ -88,3 +88,19 @@ def test_enable_filter():
          ],
     ) as inst:
         inst.enable_filter(mode='voltage ac', type='repeat', count=10)
+
+
+def test_period_threshold_setter_command():
+    with expected_protocol(
+        Keithley2000,
+        [(":SENS:PER:THR:VOLT:RANG 10", None)],
+    ) as inst:
+        inst.period_threshold = 10
+
+
+def test_voltage_ac_range_setter_command():
+    with expected_protocol(
+        Keithley2000,
+        [(":SENS:VOLT:AC:RANG:AUTO 0;:SENS:VOLT:AC:RANG 10", None)],
+    ) as inst:
+        inst.voltage_ac_range = 10
