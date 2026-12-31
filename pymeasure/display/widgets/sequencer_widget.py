@@ -41,16 +41,28 @@ log = logging.getLogger(__name__)
 log.addHandler(logging.NullHandler())
 
 
-def _read_sequence_file(filename: str) -> StringIO:
+def _read_sequence_file(filename: str, names: Iterable[str]) -> StringIO:
     """Read a sequence file.
 
-    Files with a byte order mark (BOM) are UTF-8. Older versions saved the files without a BOM in
-    the locale encoding.
+    Files with a byte order mark (BOM) are UTF-8. Older versions saved the files without a BOM,
+    either in the locale encoding or in UTF-8, depending on the computer and the Python version.
+    These files are read as UTF-8 if they contain a non-ASCII parameter name in this encoding, and
+    in the locale encoding otherwise. If the first encoding cannot decode the file, the other one
+    is used.
+
+    :param filename: Name of the file.
+    :param names: Names of the parameters which can be used in the sequence.
     """
     path = Path(filename)
-    with path.open("rb") as file_object:
-        has_bom = file_object.read(len(codecs.BOM_UTF8)) == codecs.BOM_UTF8
-    return StringIO(path.read_text(encoding="utf-8-sig" if has_bom else "locale"))
+    data = path.read_bytes()
+    if data.startswith(codecs.BOM_UTF8):
+        return StringIO(path.read_text(encoding="utf-8-sig"))
+    is_utf8 = any(f'"{name}"'.encode() in data for name in names if not name.isascii())
+    first, second = ("utf-8", "locale") if is_utf8 else ("locale", "utf-8")
+    try:
+        return StringIO(path.read_text(encoding=first))
+    except UnicodeDecodeError:
+        return StringIO(path.read_text(encoding=second))
 
 
 class SequencerTreeModel(QtCore.QAbstractItemModel):
@@ -402,15 +414,22 @@ class SequenceDialog(QtWidgets.QFileDialog):
     :param save: True if we are saving a file. Default False.
     """
 
-    def __init__(self, save: bool = False, parent: QtWidgets.QWidget | None = None) -> None:
+    def __init__(
+        self,
+        save: bool = False,
+        parent: QtWidgets.QWidget | None = None,
+        names: Sequence[str] = (),
+    ) -> None:
         """
         Generate a serialized form of the sequence tree
 
         :param save: True if we are saving a file. Default False.
         :param parent: Passed on to QtWidgets.QWidget. Default is None
+        :param names: Names of the parameters, used to find the encoding of files of older versions.
         """
         super().__init__(parent)
         self.save = save
+        self.names = names
         self.setOption(QtWidgets.QFileDialog.Option.DontUseNativeDialog, True)
         self._setup_ui()
 
@@ -448,7 +467,7 @@ class SequenceDialog(QtWidgets.QFileDialog):
 
     def update_preview(self, filename: str) -> None:
         if not os.path.isdir(filename) and filename != '':
-            data = SequenceHandler(file_obj=_read_sequence_file(filename))
+            data = SequenceHandler(file_obj=_read_sequence_file(filename, self.names))
             tree_model = SequencerTreeModel(data=data)
             self.preview_param.setModel(tree_model)
             self.preview_param.expandAll()
@@ -692,11 +711,16 @@ class SequencerWidget(QtWidgets.QWidget):
             self.queue_button.setEnabled(True)
 
     def save_sequence(self) -> None:
-        dialog = SequenceDialog(save=True)
+        dialog = SequenceDialog(save=True, names=self.names_choices)
         if dialog.exec():
             filename = dialog.selectedFiles()[0]
-            with open(filename, 'w', encoding="utf-8-sig") as file_object:
-                self.tree.save(file_object)
+            buffer = StringIO()
+            self.tree.save(buffer)
+            sequence = buffer.getvalue()
+            # Without a BOM, older versions can read the file on every computer.
+            encoding = "ascii" if sequence.isascii() else "utf-8-sig"
+            with open(filename, 'w', encoding=encoding) as file_object:
+                file_object.write(sequence)
             log.info(f'Saved sequence file {filename}')
 
     def load_sequence(self, *, filename: str | None = None) -> None:
@@ -708,7 +732,7 @@ class SequencerWidget(QtWidgets.QWidget):
         append_flag = False
 
         if (filename is None) or (filename == ''):
-            dialog = SequenceDialog()
+            dialog = SequenceDialog(names=self.names_choices)
             if dialog.exec():
                 append_flag = dialog.append_checkbox.checkState() == QtCore.Qt.CheckState.Checked
                 filenames = dialog.selectedFiles()
@@ -719,5 +743,5 @@ class SequencerWidget(QtWidgets.QWidget):
         model = self.tree.model()
         if model is None:
             raise RuntimeError("The sequencer has no model.")
-        model.load(_read_sequence_file(filename), append=append_flag)
+        model.load(_read_sequence_file(filename, self.names_choices), append=append_flag)
         self.tree.expandAll()
