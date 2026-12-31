@@ -23,6 +23,11 @@
 #
 
 
+import math
+from decimal import Decimal
+
+from pymeasure.instruments.validators import truncated_range
+
 from .ips120_10 import IPS120_10
 
 
@@ -33,7 +38,18 @@ def PS_custom_get_process(v):
 
 def PS_custom_set_process(v):
     """Convert float to proper int value, for working with the PS 120-10 """
-    return int(v * 1e2)
+    return round(v * 1e2)
+
+
+def _ps_truncated_range(value, values):
+    """Clip value to representable 0.01-step bounds inside ``values``."""
+    low = math.ceil(Decimal(str(min(values))) * 100) / 100
+    high = math.floor(Decimal(str(max(values))) * 100) / 100
+    if low > high:
+        raise ValueError(
+            f"Range [{min(values):g}, {max(values):g}] contains no representable 0.01 step."
+        )
+    return truncated_range(value, [low, high])
 
 
 class PS120_10(IPS120_10):
@@ -99,10 +115,12 @@ class PS120_10(IPS120_10):
     persistent_field_get_process = PS_custom_get_process
 
     current_setpoint_get_process = PS_custom_get_process
+    current_setpoint_validator = _ps_truncated_range
     current_setpoint_set_process = PS_custom_set_process
     current_setpoint_set_command = "I%d"
 
     field_setpoint_get_process = PS_custom_get_process
+    field_setpoint_validator = _ps_truncated_range
     field_setpoint_set_process = PS_custom_set_process
     field_setpoint_set_command = "J%d"
 
