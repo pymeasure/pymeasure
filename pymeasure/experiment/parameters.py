@@ -400,6 +400,8 @@ class FloatParameter(Parameter[float]):
         if not self.is_set():
             return ''
         result = f"{self._value:g}"
+        if float(result) != self._value:  # keep every digit, e.g. for the file header
+            result = repr(self._value)
         if self.units:
             result += f" {self.units}"
         return result
