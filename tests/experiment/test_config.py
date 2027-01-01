@@ -24,6 +24,8 @@
 
 import configparser
 import os
+import sys
+import types
 
 import pytest
 
@@ -154,3 +156,41 @@ def test_set_mpl_rcparams_uses_eval(monkeypatch):
     # The string "[6, 4]" is eval'd into a python list, not kept as a string.
     assert matplotlib.rcParams["figure.figsize"] == [6, 4]
     assert isinstance(matplotlib.rcParams["figure.figsize"], list)
+
+
+def test_set_mpl_rcparams_rejects_arbitrary_expressions(tmp_path, monkeypatch):
+    fake_mpl = types.SimpleNamespace(rcParams={})
+    monkeypatch.setitem(sys.modules, "matplotlib", fake_mpl)
+    marker = tmp_path / "executed.txt"
+    payload = f"__import__('pathlib').Path({str(marker)!r}).write_text('pwned') or True"
+
+    config = configparser.ConfigParser()
+    config.add_section("matplotlib.rcParams")
+    config["matplotlib.rcParams"]["text.usetex"] = payload
+
+    with pytest.raises(ValueError):
+        set_mpl_rcparams(config)
+    assert not marker.exists()
+    assert fake_mpl.rcParams == {}
+
+
+@pytest.mark.parametrize(
+    "key,raw,expected",
+    [
+        ("figure.dpi", "150", 150),
+        ("axes.linewidth", "1.5", 1.5),
+        ("text.usetex", "False", False),
+        ("lines.linestyle", "'--'", "--"),
+        ("figure.figsize", "[6, 4]", [6, 4]),
+        ("figure.figsize", "(7, 5)", (7, 5)),
+    ],
+)
+def test_set_mpl_rcparams_accepts_literals(key, raw, expected, monkeypatch):
+    fake_mpl = types.SimpleNamespace(rcParams={})
+    monkeypatch.setitem(sys.modules, "matplotlib", fake_mpl)
+    config = configparser.ConfigParser()
+    config.add_section("matplotlib.rcParams")
+    config["matplotlib.rcParams"][key] = raw
+
+    set_mpl_rcparams(config)
+    assert fake_mpl.rcParams[key] == expected

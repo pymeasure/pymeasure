@@ -22,6 +22,7 @@
 # THE SOFTWARE.
 #
 
+import ast
 import configparser
 import os
 
@@ -63,4 +64,4 @@ def set_mpl_rcparams(config: configparser.ConfigParser) -> None:
         import matplotlib
 
         for key, value in section_items(config, "matplotlib.rcParams").items():
-            matplotlib.rcParams[key] = eval(value)  # pyright: ignore[reportArgumentType]
+            matplotlib.rcParams[key] = ast.literal_eval(value)  # pyright: ignore[reportArgumentType]
