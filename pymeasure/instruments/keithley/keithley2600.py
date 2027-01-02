@@ -120,11 +120,10 @@ class Channel:
     )
 
     measure_nplc = Instrument.control(
-        'measure.nplc', 'measure.nplc=%f',
+        'measure.nplc', 'measure.nplc=%.10g',
         """ Control the nplc value """,
         validator=truncated_range,
         values=[0.001, 25],
-        map_values=True
     )
 
     ###############
@@ -136,28 +135,28 @@ class Channel:
     )
 
     source_current = Instrument.control(
-        'source.leveli', 'source.leveli=%f',
+        'source.leveli', 'source.leveli=%.10g',
         """ Control the applied source current """,
         validator=truncated_range,
         values=[-1.5, 1.5]
     )
 
     compliance_current = Instrument.control(
-        'source.limiti', 'source.limiti=%f',
+        'source.limiti', 'source.limiti=%.10g',
         """ Control the source compliance current """,
         validator=truncated_range,
         values=[-1.5, 1.5]
     )
 
     source_current_range = Instrument.control(
-        'source.rangei', 'source.rangei=%f',
+        'source.rangei', 'source.rangei=%.10g',
         """Control the source current range """,
         validator=truncated_range,
         values=[-1.5, 1.5]
     )
 
     current_range = Instrument.control(
-        'measure.rangei', 'measure.rangei=%f',
+        'measure.rangei', 'measure.rangei=%.10g',
         """Control the measurement current range """,
         validator=truncated_range,
         values=[-1.5, 1.5]
@@ -172,28 +171,28 @@ class Channel:
     )
 
     source_voltage = Instrument.control(
-        'source.levelv', 'source.levelv=%f',
+        'source.levelv', 'source.levelv=%.10g',
         """ Control the applied source voltage """,
         validator=truncated_range,
         values=[-200, 200]
     )
 
     compliance_voltage = Instrument.control(
-        'source.limitv', 'source.limitv=%f',
+        'source.limitv', 'source.limitv=%.10g',
         """ Control the source compliance voltage """,
         validator=truncated_range,
         values=[-200, 200]
     )
 
     source_voltage_range = Instrument.control(
-        'source.rangev', 'source.rangev=%f',
+        'source.rangev', 'source.rangev=%.10g',
         """Control the source current range """,
         validator=truncated_range,
         values=[-200, 200]
     )
 
     voltage_range = Instrument.control(
-        'measure.rangev', 'measure.rangev=%f',
+        'measure.rangev', 'measure.rangev=%.10g',
         """Control the measurement voltage range """,
         validator=truncated_range,
         values=[-200, 200]
