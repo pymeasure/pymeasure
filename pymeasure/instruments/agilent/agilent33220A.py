@@ -149,7 +149,7 @@ class Agilent33220A(SCPIMixin, Instrument):
     )
 
     pulse_period = Instrument.control(
-        "PULS:PER?", "PULS:PER %f",
+        "PULS:PER?", "PULS:PER %.10g",
         """Control the period of a pulse waveform function in seconds
         (float, strict from 200e-9 to 2e3). The period overwrites the frequency for all waveforms.
         If the period is shorter than the pulse width + the edge time, the edge time and pulse
@@ -169,7 +169,7 @@ class Agilent33220A(SCPIMixin, Instrument):
     )
 
     pulse_width = Instrument.control(
-        "FUNC:PULS:WIDT?", "FUNC:PULS:WIDT %f",
+        "FUNC:PULS:WIDT?", "FUNC:PULS:WIDT %.10g",
         """Control the width of a pulse waveform function in seconds
         (float, strict from 20e-9 to 2e3).""",
         validator=strict_range,
