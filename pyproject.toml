@@ -68,7 +68,7 @@ Issues = "https://github.com/pymeasure/pymeasure/issues"
 Documentation = "https://pymeasure.readthedocs.io"
 
 [tool.setuptools]
-packages = ["pymeasure"]
+packages = { find = { include = ["pymeasure*"] } }
 license-files = ["LICENSE.txt"]
 
 [tool.setuptools.dynamic]
@@ -76,6 +76,7 @@ readme = {file = ["README.rst", "CHANGES.rst"]}
 
 [tool.setuptools_scm]
 # write_to = "pymeasure/_version.py"
+fallback_version = "0.0.0"
 
 #[tool.flake8]
 ## See .flake8, as it does not support pyproject.toml
